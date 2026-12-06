@@ -6,9 +6,10 @@ using Roy.Core;
 using Roy.Core.Config;
 using Roy.Core.Logging;
 using Roy.Core.Status;
+using Roy.Core.Sync;
 
-// Этап 0: агент стартует как служба Windows или в контейнере,
-// читает/создаёт config.json, пишет лог и отдаёт /api/status.
+// Агент: служба Windows или контейнер. Читает config.json, пишет лог,
+// отдаёт /api/status и синхронизирует папки с узлами из peers (этап 1).
 
 var configPath = ConfigLoader.ResolveConfigPath(args);
 var config = ConfigLoader.LoadOrCreate(configPath);
@@ -36,17 +37,20 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services.AddSingleton(config);
 builder.Services.AddSingleton<TailscaleMonitor>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TailscaleMonitor>());
+builder.Services.AddSingleton(new StatePaths(ConfigLoader.ResolveStateDirectory(configPath)));
+builder.Services.AddSingleton<SyncService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SyncService>());
 
 var app = builder.Build();
 var log = app.Logger;
 
-// Доступ: с этого же компьютера — свободно (окно в трее),
-// с других узлов — только с заголовком X-Roy-Key = ключ сети.
+// Доступ: статус (/api/status...) с этого же компьютера — свободно (окно в трее).
+// Всё остальное, в том числе файлы, — только с заголовком X-Roy-Key = ключ сети, даже локально.
 var keyBytes = Encoding.UTF8.GetBytes(config.NetworkKey);
 app.Use(async (ctx, next) =>
 {
     var ip = ctx.Connection.RemoteIpAddress;
-    if (ip is not null && IPAddress.IsLoopback(ip))
+    if (ip is not null && IPAddress.IsLoopback(ip) && ctx.Request.Path.StartsWithSegments("/api/status"))
     {
         await next();
         return;
@@ -65,6 +69,15 @@ app.Use(async (ctx, next) =>
 app.MapGet("/api/status", (NodeConfig c, TailscaleMonitor ts) =>
     StatusBuilder.Build(c, startedAt, ts.Current));
 
+app.MapGet("/api/status/sync", (SyncService s) => s.GetStatus());
+
+app.MapGet("/api/sync/{id}/index", (string id, SyncService s) =>
+    s.Find(id) is { } f
+        ? Results.Json(f.Index.Snapshot(), RoyJsonContext.Default.FolderIndexData)
+        : Results.NotFound());
+
+app.MapGet("/api/sync/{id}/file", (HttpContext ctx, string id, SyncService s) => s.ServeBlockAsync(ctx, id));
+
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     log.LogInformation("Roy запущен: узел {Node}, роль {Role}, порт {Port}, передача {Transport}, учётки {Accounts}",
@@ -75,6 +88,7 @@ app.Lifetime.ApplicationStarted.Register(() =>
         var p = ConfigLoader.ExpandPath(f.Path);
         log.LogInformation("Папка {Id}: {Path} ({State})", f.Id, p, Directory.Exists(p) ? "есть" : "НЕ НАЙДЕНА");
     }
+    log.LogInformation("Узлы: {Peers}", config.Peers.Count == 0 ? "не указаны (синхронизации нет)" : string.Join(", ", config.Peers));
 });
 app.Lifetime.ApplicationStopping.Register(() => log.LogInformation("Roy остановлен"));
 

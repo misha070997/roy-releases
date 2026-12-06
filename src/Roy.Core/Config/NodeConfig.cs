@@ -38,6 +38,12 @@ public sealed class NodeConfig
 
     public List<SyncFolder> Folders { get; set; } = new();
 
+    /// <summary>Другие узлы: "pc2:47800", "100.64.0.2:47800" или "http://nas:47800". Этап 1 — список вручную.</summary>
+    public List<string> Peers { get; set; } = new();
+
+    /// <summary>Как часто опрашивать узлы и пересканировать папки (секунды). Изменения на диске ловятся сразу.</summary>
+    public int SyncIntervalSeconds { get; set; } = 15;
+
     /// <summary>Маски исключений. По умолчанию пусто.</summary>
     public List<string> Exclude { get; set; } = new();
 }

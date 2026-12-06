@@ -1,0 +1,111 @@
+using System.IO.Enumeration;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+
+namespace Roy.Core.Sync;
+
+/// <summary>Сканирует папку и обновляет индекс: новые, изменённые и удалённые файлы.</summary>
+public static class FolderScanner
+{
+    public static async Task<int> ScanAsync(string root, FolderIndex index, string nodeName,
+        IReadOnlyList<string> exclude, ILogger log, CancellationToken ct)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changes = 0;
+        var opts = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            // Ссылки не обходим: иначе можно выйти за пределы папки.
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
+
+        foreach (var file in new DirectoryInfo(root).EnumerateFiles("*", opts))
+        {
+            ct.ThrowIfCancellationRequested();
+            var raw = Path.GetRelativePath(root, file.FullName);
+            if (!PathGuard.TryNormalize(raw, out var rel)) continue;
+            if (IsExcluded(rel, exclude)) continue;
+            seen.Add(rel);
+
+            long size, mtime;
+            try
+            {
+                size = file.Length;
+                mtime = new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+            }
+            catch (IOException) { continue; }
+
+            var cur = index.Get(rel);
+            if (cur is { Deleted: false } && cur.Size == size && cur.MtimeMs == mtime) continue;
+
+            string hash;
+            try { hash = await HashFileAsync(file.FullName, ct); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                log.LogDebug("Пропуск {Path}: {Error}", rel, ex.Message);
+                continue;
+            }
+
+            if (cur is { Deleted: false } && cur.Hash == hash)
+            {
+                cur.Size = size;
+                cur.MtimeMs = mtime;
+                index.Put(cur);
+                continue;
+            }
+
+            index.Put(new IndexEntry
+            {
+                Path = rel, Size = size, MtimeMs = mtime, Hash = hash,
+                Version = index.NextVersion(), Origin = nodeName,
+            });
+            changes++;
+        }
+
+        var live = index.LiveEntries();
+        if (seen.Count == 0 && live.Count > 0)
+        {
+            // Папка внезапно пуста (диск отключён?) — не рассылаем массовое удаление.
+            log.LogWarning("Папка {Root} пуста, а в индексе {Count} файлов — удаление не распространяю", root, live.Count);
+            return changes;
+        }
+
+        foreach (var e in live)
+        {
+            if (seen.Contains(e.Path) || IsExcluded(e.Path, exclude)) continue;
+            e.Deleted = true;
+            e.Hash = "";
+            e.Size = 0;
+            e.Version = index.NextVersion();
+            e.Origin = nodeName;
+            index.Put(e);
+            changes++;
+        }
+        return changes;
+    }
+
+    public static bool IsExcluded(string rel, IReadOnlyList<string> exclude)
+    {
+        if (exclude.Count == 0) return false;
+        var name = Path.GetFileName(rel);
+        foreach (var mask in exclude)
+        {
+            if (FileSystemName.MatchesSimpleExpression(mask, rel, ignoreCase: true) ||
+                FileSystemName.MatchesSimpleExpression(mask, name, ignoreCase: true))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Открытые другими программами файлы читаем с общим доступом.</summary>
+    public static FileStream OpenShared(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, useAsync: true);
+
+    public static async Task<string> HashFileAsync(string path, CancellationToken ct)
+    {
+        await using var fs = OpenShared(path);
+        var hash = await SHA256.HashDataAsync(fs, ct);
+        return Convert.ToHexStringLower(hash);
+    }
+}

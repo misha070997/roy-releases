@@ -1,0 +1,352 @@
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using Roy.Core;
+using Roy.Core.Config;
+using Roy.Core.Sync;
+
+namespace Roy.Agent;
+
+/// <summary>
+/// Этап 1: синхронизация папок с узлами из списка peers.
+/// Каждый узел сканирует свою папку и забирает (pull) у других то, что у них новее.
+/// Перед перезаписью или удалением старый файл уходит в &lt;папка&gt;/.roy/versions.
+/// </summary>
+public sealed class SyncService : BackgroundService
+{
+    public const int BlockSize = 4 * 1024 * 1024;
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
+
+    private readonly NodeConfig _cfg;
+    private readonly ILogger<SyncService> _log;
+    private readonly Dictionary<string, FolderRuntime> _folders = new(StringComparer.OrdinalIgnoreCase);
+
+    public SyncService(NodeConfig cfg, ILogger<SyncService> log, StatePaths paths)
+    {
+        _cfg = cfg;
+        _log = log;
+        foreach (var f in cfg.Folders)
+            _folders[f.Id] = new FolderRuntime(f.Id, ConfigLoader.ExpandPath(f.Path), FolderIndex.Load(f.Id, paths.StateDir));
+    }
+
+    public FolderRuntime? Find(string id) => _folders.GetValueOrDefault(id);
+
+    protected override Task ExecuteAsync(CancellationToken ct) =>
+        Task.WhenAll(_folders.Values.Select(f => RunFolderAsync(f, ct)));
+
+    // ---------- цикл папки ----------
+
+    private async Task RunFolderAsync(FolderRuntime f, CancellationToken ct)
+    {
+        await Task.Yield();
+        while (!ct.IsCancellationRequested)
+        {
+            try { await RoundAsync(f, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex) { _log.LogError(ex, "Папка {Id}: ошибка цикла синхронизации", f.Id); }
+
+            try
+            {
+                if (await f.Signal.WaitAsync(TimeSpan.FromSeconds(_cfg.SyncIntervalSeconds), ct))
+                {
+                    // Изменения на диске: ждём, пока программа допишет файл, и собираем пачку событий.
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    while (f.Signal.Wait(0)) { }
+                }
+            }
+            catch (OperationCanceledException) { break; }
+        }
+        f.Watcher?.Dispose();
+    }
+
+    private async Task RoundAsync(FolderRuntime f, CancellationToken ct)
+    {
+        if (!Directory.Exists(f.Root))
+        {
+            if (!f.MissingLogged) _log.LogWarning("Папка {Id}: {Root} не найдена — жду", f.Id, f.Root);
+            f.MissingLogged = true;
+            return;
+        }
+        f.MissingLogged = false;
+        EnsureWatcher(f);
+        EnsureMetaDir(f);
+
+        var changes = await FolderScanner.ScanAsync(f.Root, f.Index, _cfg.NodeName, _cfg.Exclude, _log, ct);
+        f.LastScan = DateTimeOffset.Now;
+        if (changes > 0) _log.LogInformation("Папка {Id}: локальных изменений {Count}", f.Id, changes);
+        f.Index.Save();
+
+        foreach (var peer in _cfg.Peers)
+        {
+            await PullAsync(f, peer, ct);
+            f.Index.Save();
+        }
+    }
+
+    // ---------- получение изменений с узла ----------
+
+    private async Task PullAsync(FolderRuntime f, string peer, CancellationToken ct)
+    {
+        var st = f.PeerState(peer);
+        var baseUri = ConfigLoader.TryPeerUri(peer)!;
+        try
+        {
+            using var req = Request(new Uri(baseUri, $"api/sync/{f.Id}/index"));
+            using var resp = await Http.SendAsync(req, ct);
+            resp.EnsureSuccessStatusCode();
+            var remote = await resp.Content.ReadFromJsonAsync(RoyJsonContext.Default.FolderIndexData, ct)
+                         ?? throw new InvalidDataException("пустой ответ");
+            f.Index.Observe(remote.Clock);
+
+            var applied = 0;
+            foreach (var r in remote.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!PathGuard.TryNormalize(r.Path, out var rel) || rel != r.Path)
+                {
+                    _log.LogWarning("Узел {Peer} прислал недопустимый путь {Path} — пропущен", peer, r.Path);
+                    continue;
+                }
+                if (FolderScanner.IsExcluded(rel, _cfg.Exclude)) continue;
+
+                var local = f.Index.Get(rel);
+                if (local is not null && !IndexEntry.IsNewer(r, local)) continue;
+                if (local is null && r.Deleted)
+                {
+                    f.Index.Put(r); // запоминаем удаление, файла у нас и не было
+                    continue;
+                }
+
+                try
+                {
+                    if (await ApplyAsync(f, baseUri, r, local, ct)) applied++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or HttpRequestException)
+                {
+                    _log.LogWarning("Папка {Id}: {Path} от {Peer} не применён: {Error}", f.Id, rel, peer, ex.Message);
+                }
+            }
+
+            if (applied > 0) _log.LogInformation("Папка {Id}: от {Peer} получено изменений {Count}", f.Id, peer, applied);
+            if (!st.Ok) _log.LogInformation("Узел {Peer}: связь есть", peer);
+            st.Ok = true;
+            st.Error = null;
+            st.LastSuccess = DateTimeOffset.Now;
+            st.LastApplied = applied;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            if (st.Ok || st.Error is null) _log.LogWarning("Узел {Peer} недоступен для папки {Id}: {Error}", peer, f.Id, ex.Message);
+            st.Ok = false;
+            st.Error = ex.Message;
+        }
+    }
+
+    private async Task<bool> ApplyAsync(FolderRuntime f, Uri baseUri, IndexEntry r, IndexEntry? local, CancellationToken ct)
+    {
+        var full = PathGuard.ToFull(f.Root, r.Path);
+        if (PathGuard.HasReparsePoint(f.Root, full))
+            throw new UnauthorizedAccessException("в пути есть символическая ссылка");
+
+        if (r.Deleted)
+        {
+            if (File.Exists(full)) Backup(f, full, r.Path);
+            f.Index.Put(r);
+            return true;
+        }
+
+        if (local is { Deleted: false } && local.Hash == r.Hash && File.Exists(full))
+        {
+            var same = r.Clone();
+            same.Size = local.Size;
+            same.MtimeMs = local.MtimeMs;
+            f.Index.Put(same);
+            return false;
+        }
+
+        var tmpDir = Path.Combine(f.Root, PathGuard.MetaDir, "tmp");
+        Directory.CreateDirectory(tmpDir);
+        var tmp = Path.Combine(tmpDir, Guid.NewGuid().ToString("N"));
+        try
+        {
+            await DownloadAsync(f, baseUri, r, tmp, ct);
+            File.SetLastWriteTimeUtc(tmp, DateTimeOffset.FromUnixTimeMilliseconds(r.MtimeMs).UtcDateTime);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            if (File.Exists(full)) Backup(f, full, r.Path);
+            File.Move(tmp, full);
+
+            var fi = new FileInfo(full);
+            var e = r.Clone();
+            e.Size = fi.Length;
+            e.MtimeMs = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+            f.Index.Put(e);
+            return true;
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    /// <summary>Скачивает файл блоками по 4 МБ и сверяет SHA-256.</summary>
+    private async Task DownloadAsync(FolderRuntime f, Uri baseUri, IndexEntry r, string tmp, CancellationToken ct)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
+        {
+            long offset = 0;
+            while (offset < r.Size)
+            {
+                var url = new Uri(baseUri,
+                    $"api/sync/{f.Id}/file?path={Uri.EscapeDataString(r.Path)}&offset={offset}&hash={r.Hash}");
+                using var req = Request(url);
+                using var resp = await Http.SendAsync(req, ct);
+                resp.EnsureSuccessStatusCode();
+                var block = await resp.Content.ReadAsByteArrayAsync(ct);
+                if (block.Length == 0) throw new InvalidDataException("пустой блок");
+                if (offset + block.Length > r.Size) throw new InvalidDataException("файл длиннее заявленного");
+                await fs.WriteAsync(block, ct);
+                sha.AppendData(block);
+                offset += block.Length;
+            }
+        }
+        if (Convert.ToHexStringLower(sha.GetHashAndReset()) != r.Hash)
+            throw new InvalidDataException("файл изменился во время передачи, повторю позже");
+    }
+
+    /// <summary>Старую версию — в .roy/versions/&lt;время&gt;/путь (автоочистка — этап 4).</summary>
+    private static void Backup(FolderRuntime f, string full, string rel)
+    {
+        var dest = Path.Combine(f.Root, PathGuard.MetaDir, "versions",
+            DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"), rel.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.Move(full, dest, overwrite: true);
+    }
+
+    // ---------- отдача файлов другим узлам ----------
+
+    public async Task<IResult> ServeBlockAsync(HttpContext ctx, string id)
+    {
+        var f = Find(id);
+        if (f is null) return Results.NotFound();
+
+        var q = ctx.Request.Query;
+        var path = q["path"].ToString();
+        if (!PathGuard.TryNormalize(path, out var rel) || rel != path) return Results.BadRequest();
+        if (!long.TryParse(q["offset"].ToString(), out var offset)) return Results.BadRequest();
+
+        var e = f.Index.Get(rel);
+        if (e is null || e.Deleted) return Results.NotFound();
+        if (q["hash"].ToString() != e.Hash) return Results.Conflict();
+        if (offset < 0 || offset > e.Size) return Results.BadRequest();
+
+        var full = PathGuard.ToFull(f.Root, rel);
+        if (PathGuard.HasReparsePoint(f.Root, full)) return Results.NotFound();
+
+        try
+        {
+            await using var fs = FolderScanner.OpenShared(full);
+            fs.Seek(offset, SeekOrigin.Begin);
+            var buf = new byte[(int)Math.Min(BlockSize, e.Size - offset)];
+            var n = await fs.ReadAtLeastAsync(buf, buf.Length, throwOnEndOfStream: false, ctx.RequestAborted);
+            if (n < buf.Length) Array.Resize(ref buf, n);
+            return Results.Bytes(buf, "application/octet-stream");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    public List<FolderSyncStatus> GetStatus() =>
+        _folders.Values.Select(f => new FolderSyncStatus(
+            f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan,
+            _cfg.Peers.Select(p =>
+            {
+                var s = f.PeerState(p);
+                return new PeerSyncStatus(p, s.Ok, s.LastSuccess, s.LastApplied, s.Error);
+            }).ToList())).ToList();
+
+    // ---------- служебное ----------
+
+    private HttpRequestMessage Request(Uri url)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Add("X-Roy-Key", _cfg.NetworkKey);
+        return req;
+    }
+
+    private void EnsureWatcher(FolderRuntime f)
+    {
+        if (f.Watcher is not null) return;
+        try
+        {
+            var w = new FileSystemWatcher(f.Root)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
+                               NotifyFilters.LastWrite | NotifyFilters.Size,
+                InternalBufferSize = 64 * 1024,
+            };
+            var meta = Path.Combine(f.Root, PathGuard.MetaDir);
+            void Kick(string? path)
+            {
+                if (path is not null && path.StartsWith(meta, StringComparison.OrdinalIgnoreCase)) return;
+                try { if (f.Signal.CurrentCount == 0) f.Signal.Release(); }
+                catch (SemaphoreFullException) { }
+            }
+            w.Created += (_, e) => Kick(e.FullPath);
+            w.Changed += (_, e) => Kick(e.FullPath);
+            w.Deleted += (_, e) => Kick(e.FullPath);
+            w.Renamed += (_, e) => Kick(e.FullPath);
+            w.Error += (_, _) => Kick(null);
+            w.EnableRaisingEvents = true;
+            f.Watcher = w;
+        }
+        catch (Exception ex)
+        {
+            // Например, сетевой диск без уведомлений — останется периодическое сканирование.
+            _log.LogWarning("Папка {Id}: слежение за изменениями недоступно ({Error}), только опрос", f.Id, ex.Message);
+        }
+    }
+
+    private static void EnsureMetaDir(FolderRuntime f)
+    {
+        var meta = new DirectoryInfo(Path.Combine(f.Root, PathGuard.MetaDir));
+        if (meta.Exists) return;
+        meta.Create();
+        if (OperatingSystem.IsWindows()) meta.Attributes |= FileAttributes.Hidden;
+    }
+}
+
+public sealed record StatePaths(string StateDir);
+
+public sealed class FolderRuntime(string id, string root, FolderIndex index)
+{
+    public string Id { get; } = id;
+    public string Root { get; } = root;
+    public FolderIndex Index { get; } = index;
+    public SemaphoreSlim Signal { get; } = new(0, 1);
+    public FileSystemWatcher? Watcher { get; set; }
+    public DateTimeOffset? LastScan { get; set; }
+    public bool MissingLogged { get; set; }
+
+    private readonly Dictionary<string, PeerRuntime> _peers = new();
+    public PeerRuntime PeerState(string peer)
+    {
+        lock (_peers)
+        {
+            if (!_peers.TryGetValue(peer, out var s)) _peers[peer] = s = new PeerRuntime();
+            return s;
+        }
+    }
+}
+
+public sealed class PeerRuntime
+{
+    public bool Ok { get; set; }
+    public DateTimeOffset? LastSuccess { get; set; }
+    public int LastApplied { get; set; }
+    public string? Error { get; set; }
+}

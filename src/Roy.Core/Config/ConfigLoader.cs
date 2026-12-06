@@ -57,6 +57,20 @@ public static class ConfigLoader
             errors.Add("transportMode: agent, taildrop или mixed.");
         if (c.AccountMode is not (AccountModes.ServiceAccount or AccountModes.Mapping))
             errors.Add("accountMode: service-account или mapping.");
+        foreach (var f in c.Folders)
+        {
+            if (f.Id.Length is 0 or > 64 || !f.Id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+                errors.Add($"folders: id «{f.Id}» — только латиница, цифры, '-' и '_', до 64 символов.");
+            if (string.IsNullOrWhiteSpace(f.Path))
+                errors.Add($"folders: у папки «{f.Id}» не указан path.");
+        }
+        if (c.Folders.Select(f => f.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != c.Folders.Count)
+            errors.Add("folders: id папок повторяются.");
+        foreach (var p in c.Peers)
+            if (TryPeerUri(p) is null)
+                errors.Add($"peers: не понимаю адрес «{p}» (пример: pc2:47800).");
+        if (c.SyncIntervalSeconds is < 5 or > 3600)
+            errors.Add("syncIntervalSeconds: от 5 до 3600.");
         return errors;
     }
 
@@ -77,6 +91,18 @@ public static class ConfigLoader
         }
         return Environment.ExpandEnvironmentVariables(path);
     }
+
+    /// <summary>"pc2:47800" → http://pc2:47800/. null, если адрес непонятный.</summary>
+    public static Uri? TryPeerUri(string peer)
+    {
+        if (string.IsNullOrWhiteSpace(peer)) return null;
+        var s = peer.Trim().TrimEnd('/');
+        if (!s.Contains("://")) s = "http://" + s;
+        return Uri.TryCreate(s + "/", UriKind.Absolute, out var u) && u.Scheme is "http" or "https" && u.AbsolutePath == "/"
+            ? u : null;
+    }
+
+    public static string ResolveStateDirectory(string configPath) => Path.Combine(BaseDir(configPath), "state");
 
     private static string BaseDir(string configPath) => Path.GetDirectoryName(Path.GetFullPath(configPath))!;
 

@@ -1,0 +1,16 @@
+namespace Roy.Core.Sync;
+
+public sealed record FolderSyncStatus(
+    string Id,
+    string Path,
+    bool Exists,
+    int Files,
+    DateTimeOffset? LastScan,
+    List<PeerSyncStatus> Peers);
+
+public sealed record PeerSyncStatus(
+    string Peer,
+    bool Ok,
+    DateTimeOffset? LastSuccess,
+    int LastApplied,
+    string? Error);

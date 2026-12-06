@@ -43,6 +43,19 @@
 - На Synology: контейнер запущен, в `config/logs` есть «Roy запущен».
 - С другого узла: `curl -H "X-Roy-Key: <ключ>" http://<адрес узла>:47800/api/status` возвращает JSON.
 
+## 4а. Как проверить этап 1 (два ПК)
+
+1. На обоих ПК установить службу, в `C:\ProgramData\Roy\config.json`:
+   - одинаковый `networkKey` (скопировать с первого ПК);
+   - одинаковая папка: `"folders": [{ "id": "sync", "path": "%USERPROFILE%\\RoySync" }]`;
+   - друг на друга: на ПК-1 `"peers": ["pc2:47800"]`, на ПК-2 `"peers": ["pc1:47800"]` (имена из Tailscale).
+2. Перезапустить службу: `Restart-Service Roy`.
+3. Создать файл на ПК-1 → через 2–15 с он появится на ПК-2. Изменить, удалить — то же самое.
+4. Состояние: `http://127.0.0.1:47800/api/status/sync` (с этого ПК, без ключа).
+5. Заменённые и удалённые файлы лежат в `<папка>\.roy\versions\<время>\`.
+
+Ограничения этапа 1: пустые папки не переносятся; при одновременной правке побеждает более новая версия, проигравшая уходит в `.roy\versions` (выбор в окне — этап 3).
+
 ## 5. Если сборка ругается
 - **Версии пакетов** в `src/Roy.App/Roy.App.csproj` (WindowsAppSDK, SDK.BuildTools, H.NotifyIcon.WinUI) — можно поднять до свежих через NuGet в Visual Studio.
 - **H.NotifyIcon** — если не находится `GeneratedIconSource`, заменить на `IconSource = new BitmapImage(new Uri("ms-appx:///Assets/tray.ico"))` и положить иконку в `Assets`.

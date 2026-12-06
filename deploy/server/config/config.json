@@ -21,5 +21,9 @@
   "folders": [
     { "id": "sync", "path": "/data/Sync" }
   ],
-  "exclude": []
+  "exclude": [],
+  // Другие узлы: имя в Tailscale или IP и порт. Пример: ["pc1:47800", "100.64.0.5:47800"]
+  "peers": [],
+  // Как часто опрашивать узлы, секунды
+  "syncIntervalSeconds": 15
 }

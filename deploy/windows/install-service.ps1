@@ -92,10 +92,14 @@ else {
         -Description 'Синхронизация файлов между узлами' -StartupType Automatic | Out-Null
 }
 
-# 4. Перезапуск при сбое
+# 4. Конфиг содержит ключ сети: доступ только SYSTEM, администраторам и служебной учётке
+icacls $DataDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+if ($AccountMode -eq 'ServiceAccount') { icacls $DataDir /grant "${SvcUser}:(OI)(CI)M" | Out-Null }
+
+# 5. Перезапуск при сбое
 sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
 
-# 5. Порт агента в брандмауэре (только частные сети; Tailscale-интерфейс — частная сеть)
+# 6. Порт агента в брандмауэре (только частные сети; Tailscale-интерфейс — частная сеть)
 if (-not (Get-NetFirewallRule -DisplayName 'TailSync Agent' -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -DisplayName 'TailSync Agent' -Direction Inbound -Protocol TCP -LocalPort 47800 `
         -Profile Private -Action Allow | Out-Null

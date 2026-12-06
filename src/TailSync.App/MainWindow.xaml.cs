@@ -104,12 +104,12 @@ public sealed partial class MainWindow : Window
 
     private void InstallTailscale_Click(object sender, RoutedEventArgs e)
     {
-        // Установка через winget в отдельном окне — пользователь видит процесс.
+        // Установка через winget в отдельном окне — пользователь видит процесс
+        // и САМ принимает лицензию Tailscale (флаг --accept-package-agreements не передаём).
         // Вход в аккаунт Tailscale пользователь делает сам.
         try
         {
-            Process.Start(new ProcessStartInfo("winget",
-                "install --id Tailscale.Tailscale -e --accept-package-agreements")
+            Process.Start(new ProcessStartInfo("winget", "install --id Tailscale.Tailscale -e")
             { UseShellExecute = true });
         }
         catch

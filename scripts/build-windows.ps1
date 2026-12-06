@@ -17,6 +17,7 @@ dotnet publish "$root\src\TailSync.App\TailSync.App.csproj" -c Release -r win-x6
 if ($LASTEXITCODE) { throw 'Сборка приложения не удалась' }
 
 Copy-Item "$root\deploy\windows\*.ps1" "$out\agent\"
+Copy-Item "$root\THIRD-PARTY-NOTICES.md" $out
 Get-ChildItem "$out\agent" -Filter *.pdb | Remove-Item
 
 Compress-Archive -Path "$out\*" -DestinationPath "$root\out\tailsync-windows.zip" -Force

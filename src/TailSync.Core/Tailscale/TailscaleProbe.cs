@@ -15,17 +15,10 @@ public static class TailscaleProbe
               ]
             : ["/usr/bin/tailscale", "/usr/local/bin/tailscale", "/usr/sbin/tailscale"];
 
+        // Только фиксированные системные пути: поиск по PATH позволил бы подложить
+        // «tailscale.exe» в папку, доступную пользователю, и служба запустила бы его.
         foreach (var c in candidates)
             if (File.Exists(c)) return c;
-
-        // В PATH
-        var name = OperatingSystem.IsWindows() ? "tailscale.exe" : "tailscale";
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-        {
-            if (string.IsNullOrWhiteSpace(dir)) continue;
-            var p = Path.Combine(dir.Trim(), name);
-            if (File.Exists(p)) return p;
-        }
         return null;
     }
 

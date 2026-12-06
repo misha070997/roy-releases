@@ -5,7 +5,8 @@
   "nodeRole": "archive",
   // ОДИНАКОВЫЙ на всех узлах. Возьмите из config.json первого ПК
   // (C:\ProgramData\TailSync\config.json) после первого запуска службы.
-  "networkKey": "ВСТАВЬТЕ_КЛЮЧ_СЕТИ",
+  // Пока здесь шаблон — агент НЕ запустится (защита от открытого доступа).
+  "networkKey": "",
   "priority": 100,
   "listenAddress": "0.0.0.0",
   "port": 47800,

@@ -39,6 +39,27 @@ public static class ConfigLoader
         return config;
     }
 
+    /// <summary>
+    /// Проверка безопасности конфига. Пустой/короткий/шаблонный ключ = открытый доступ к агенту,
+    /// поэтому с таким ключом агент не стартует.
+    /// </summary>
+    public static List<string> Validate(NodeConfig c)
+    {
+        var errors = new List<string>();
+        var key = c.NetworkKey ?? "";
+        if (key.Length < 32 || !key.All(Uri.IsHexDigit))
+            errors.Add("networkKey должен быть hex-строкой не короче 32 символов (скопируйте ключ с первого узла).");
+        if (c.Port is < 1 or > 65535)
+            errors.Add("port вне диапазона 1–65535.");
+        if (c.NodeRole is not (NodeRoles.Worker or NodeRoles.Archive))
+            errors.Add("nodeRole: worker или archive.");
+        if (c.TransportMode is not (TransportModes.Agent or TransportModes.Taildrop or TransportModes.Mixed))
+            errors.Add("transportMode: agent, taildrop или mixed.");
+        if (c.AccountMode is not (AccountModes.ServiceAccount or AccountModes.Mapping))
+            errors.Add("accountMode: service-account или mapping.");
+        return errors;
+    }
+
     public static void Save(string path, NodeConfig config)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);

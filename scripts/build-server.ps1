@@ -19,6 +19,7 @@ if ($LASTEXITCODE) { throw 'Сборка агента под Linux не удал
 
 Get-ChildItem "$stage\app" -Filter *.pdb | Remove-Item
 Copy-Item "$root\deploy\server\*" $stage -Recurse
+Copy-Item "$root\THIRD-PARTY-NOTICES.md" $stage
 
 $zip = Join-Path $root "out\tailsync-server-$Arch.zip"
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force

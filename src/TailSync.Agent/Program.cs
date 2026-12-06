@@ -15,6 +15,16 @@ var config = ConfigLoader.LoadOrCreate(configPath);
 var logDir = ConfigLoader.ResolveLogDirectory(config, configPath);
 var startedAt = DateTimeOffset.Now;
 
+var configErrors = ConfigLoader.Validate(config);
+if (configErrors.Count > 0)
+{
+    using var bootLog = new FileLoggerProvider(logDir);
+    var l = bootLog.CreateLogger("TailSync.Agent.Startup");
+    foreach (var e in configErrors) l.LogError("Ошибка в {Path}: {Error}", configPath, e);
+    foreach (var e in configErrors) Console.Error.WriteLine($"Ошибка в {configPath}: {e}");
+    return 1;
+}
+
 var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.Services.AddWindowsService(o => o.ServiceName = "TailSync");
@@ -69,3 +79,4 @@ app.Lifetime.ApplicationStarted.Register(() =>
 app.Lifetime.ApplicationStopping.Register(() => log.LogInformation("TailSync остановлен"));
 
 app.Run();
+return 0;

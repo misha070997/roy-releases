@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Минимальные права токена сборки (только чтение кода)
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest

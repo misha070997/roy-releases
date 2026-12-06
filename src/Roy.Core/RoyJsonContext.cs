@@ -1,8 +1,8 @@
 using System.Text.Json.Serialization;
-using TailSync.Core.Config;
-using TailSync.Core.Status;
+using Roy.Core.Config;
+using Roy.Core.Status;
 
-namespace TailSync.Core;
+namespace Roy.Core;
 
 /// <summary>JSON без рефлексии — нужно для Native AOT и обрезки.</summary>
 [JsonSourceGenerationOptions(
@@ -12,4 +12,4 @@ namespace TailSync.Core;
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(NodeConfig))]
 [JsonSerializable(typeof(AgentStatus))]
-public partial class TailSyncJsonContext : JsonSerializerContext;
+public partial class RoyJsonContext : JsonSerializerContext;

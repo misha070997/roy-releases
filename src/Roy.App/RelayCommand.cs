@@ -1,6 +1,6 @@
 using System.Windows.Input;
 
-namespace TailSync.App;
+namespace Roy.App;
 
 public sealed class RelayCommand(Action action) : ICommand
 {

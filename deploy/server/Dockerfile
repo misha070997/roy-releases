@@ -4,9 +4,9 @@ FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-alpine
 
 WORKDIR /app
 COPY app/ /app/
-RUN chmod +x /app/TailSync.Agent
+RUN chmod +x /app/Roy.Agent
 
-ENV TAILSYNC_CONFIG=/config/config.json
+ENV ROY_CONFIG=/config/config.json
 EXPOSE 47800
 
-ENTRYPOINT ["/app/TailSync.Agent"]
+ENTRYPOINT ["/app/Roy.Agent"]

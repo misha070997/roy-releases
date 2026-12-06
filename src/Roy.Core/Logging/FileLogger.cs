@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 
-namespace TailSync.Core.Logging;
+namespace Roy.Core.Logging;
 
 /// <summary>Простой лог в файл: logs/agent-ГГГГММДД.log.</summary>
 public sealed class FileLoggerProvider(string directory) : ILoggerProvider

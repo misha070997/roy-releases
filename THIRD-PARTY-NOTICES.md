@@ -1,6 +1,6 @@
 # Third-party notices
 
-TailSync использует следующие компоненты сторонних разработчиков.
+Roy использует следующие компоненты сторонних разработчиков.
 
 | Компонент | Лицензия | Источник |
 |---|---|---|
@@ -11,7 +11,7 @@ TailSync использует следующие компоненты сторо
 | H.NotifyIcon.WinUI | MIT | https://github.com/HavenDV/H.NotifyIcon |
 | mcr.microsoft.com/dotnet/runtime-deps:10.0-alpine | MIT (.NET); пакеты Alpine — по их лицензиям | https://github.com/dotnet/dotnet-docker |
 
-Tailscale не входит в состав TailSync и устанавливается пользователем отдельно по лицензии Tailscale Inc.
+Tailscale не входит в состав Roy и устанавливается пользователем отдельно по лицензии Tailscale Inc.
 «Tailscale» и «Taildrop» — товарные знаки Tailscale Inc.
 
 ## MIT License (текст)

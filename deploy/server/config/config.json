@@ -4,7 +4,7 @@
   // archive — сервер с полной копией и историей
   "nodeRole": "archive",
   // ОДИНАКОВЫЙ на всех узлах. Возьмите из config.json первого ПК
-  // (C:\ProgramData\TailSync\config.json) после первого запуска службы.
+  // (C:\ProgramData\Roy\config.json) после первого запуска службы.
   // Пока здесь шаблон — агент НЕ запустится (защита от открытого доступа).
   "networkKey": "",
   "priority": 100,

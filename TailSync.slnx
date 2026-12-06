@@ -1,7 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/TailSync.Core/TailSync.Core.csproj" />
-    <Project Path="src/TailSync.Agent/TailSync.Agent.csproj" />
-    <Project Path="src/TailSync.App/TailSync.App.csproj" />
-  </Folder>
-</Solution>

@@ -2,11 +2,11 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using TailSync.Core;
-using TailSync.Core.Config;
-using TailSync.Core.Status;
+using Roy.Core;
+using Roy.Core.Config;
+using Roy.Core.Status;
 
-namespace TailSync.App;
+namespace Roy.App;
 
 public sealed partial class MainWindow : Window
 {
@@ -34,18 +34,27 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = false;
     }
 
+    /// <summary>Ждёт, пока содержимое окна загрузится (нужно для диалогов).</summary>
+    public Task<XamlRoot> WaitLoadedAsync()
+    {
+        if (Root.IsLoaded) return Task.FromResult(Root.XamlRoot);
+        var tcs = new TaskCompletionSource<XamlRoot>();
+        Root.Loaded += (_, _) => tcs.TrySetResult(Root.XamlRoot);
+        return tcs.Task;
+    }
+
     public async Task RefreshAsync()
     {
         try
         {
             var url = $"http://127.0.0.1:{_config.Port}/api/status";
-            var s = await Http.GetFromJsonAsync(url, TailSyncJsonContext.Default.AgentStatus);
+            var s = await Http.GetFromJsonAsync(url, RoyJsonContext.Default.AgentStatus);
             if (s is null) throw new InvalidOperationException("пустой ответ");
             Show(s);
         }
         catch (Exception ex)
         {
-            NodeName.Text = "TailSync";
+            NodeName.Text = "Roy";
             NodeInfo.Text = $"Служба агента не отвечает ({ex.Message})";
         }
     }

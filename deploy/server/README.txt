@@ -1,4 +1,4 @@
-TailSync — сервер (Synology / Linux)
+Roy — сервер (Synology / Linux)
 ====================================
 
 Что в архиве:
@@ -8,7 +8,7 @@ TailSync — сервер (Synology / Linux)
   config/config.json   — настройки узла
 
 1. Распаковать
-   Скопируйте архив на сервер, например в /volume1/docker/tailsync, и распакуйте.
+   Скопируйте архив на сервер, например в /volume1/docker/roy, и распакуйте.
 
 2. Настроить
    - config/config.json: вставьте networkKey (одинаковый на всех узлах), имя узла.
@@ -18,12 +18,12 @@ TailSync — сервер (Synology / Linux)
        /volume1/Taildrop  → только если используете Taildrop
 
 3. Запустить
-   Synology: Container Manager → Проект → Создать → путь /volume1/docker/tailsync
+   Synology: Container Manager → Проект → Создать → путь /volume1/docker/roy
              → «Использовать существующий docker-compose.yml» → Далее → Готово.
              (Или Portainer → Stacks, или по SSH: docker compose up -d --build)
    Linux:    cd папка && docker compose up -d --build
 
-Проверка: логи в config/logs/agent-ГГГГММДД.log, должна быть строка «TailSync запущен».
+Проверка: логи в config/logs/agent-ГГГГММДД.log, должна быть строка «Roy запущен».
 
 Tailscale
    Synology: Центр пакетов → Tailscale (из контейнера поставить нельзя).

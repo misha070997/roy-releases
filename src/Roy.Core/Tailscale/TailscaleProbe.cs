@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace TailSync.Core.Tailscale;
+namespace Roy.Core.Tailscale;
 
 public sealed record TailscaleInfo(bool Installed, bool Running, string? Version, string? ExePath);
 

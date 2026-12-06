@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
-namespace TailSync.App;
+namespace Roy.App;
 
 /// <summary>Приложение живёт в трее; окно открывается по клику на иконку.</summary>
 public partial class App : Application
@@ -14,9 +14,24 @@ public partial class App : Application
 
     public App() => InitializeComponent();
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         _window = new MainWindow();
+
+        // Соглашение при первом запуске: без согласия приложение закрывается
+        if (!Consent.IsAccepted())
+        {
+            _window.Activate();
+            var root = await _window.WaitLoadedAsync();
+            if (!await Consent.AskAsync(root))
+            {
+                _exiting = true;
+                _window.Close();
+                Exit();
+                return;
+            }
+        }
+
         _window.AppWindow.Closing += (_, e) =>
         {
             if (_exiting) return;
@@ -35,10 +50,10 @@ public partial class App : Application
 
         _tray = new TaskbarIcon
         {
-            ToolTipText = "TailSync",
+            ToolTipText = "Roy",
             IconSource = new GeneratedIconSource
             {
-                Text = "TS",
+                Text = "R",
                 Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
                 Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 40, 90, 160)),
             },

@@ -1,11 +1,11 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using TailSync.Agent;
-using TailSync.Core;
-using TailSync.Core.Config;
-using TailSync.Core.Logging;
-using TailSync.Core.Status;
+using Roy.Agent;
+using Roy.Core;
+using Roy.Core.Config;
+using Roy.Core.Logging;
+using Roy.Core.Status;
 
 // Этап 0: агент стартует как служба Windows или в контейнере,
 // читает/создаёт config.json, пишет лог и отдаёт /api/status.
@@ -19,7 +19,7 @@ var configErrors = ConfigLoader.Validate(config);
 if (configErrors.Count > 0)
 {
     using var bootLog = new FileLoggerProvider(logDir);
-    var l = bootLog.CreateLogger("TailSync.Agent.Startup");
+    var l = bootLog.CreateLogger("Roy.Agent.Startup");
     foreach (var e in configErrors) l.LogError("Ошибка в {Path}: {Error}", configPath, e);
     foreach (var e in configErrors) Console.Error.WriteLine($"Ошибка в {configPath}: {e}");
     return 1;
@@ -27,11 +27,11 @@ if (configErrors.Count > 0)
 
 var builder = WebApplication.CreateSlimBuilder(args);
 
-builder.Services.AddWindowsService(o => o.ServiceName = "TailSync");
+builder.Services.AddWindowsService(o => o.ServiceName = "Roy");
 builder.Logging.AddProvider(new FileLoggerProvider(logDir));
 builder.WebHost.UseUrls($"http://{config.ListenAddress}:{config.Port}");
 builder.Services.ConfigureHttpJsonOptions(o =>
-    o.SerializerOptions.TypeInfoResolverChain.Insert(0, TailSyncJsonContext.Default));
+    o.SerializerOptions.TypeInfoResolverChain.Insert(0, RoyJsonContext.Default));
 
 builder.Services.AddSingleton(config);
 builder.Services.AddSingleton<TailscaleMonitor>();
@@ -41,7 +41,7 @@ var app = builder.Build();
 var log = app.Logger;
 
 // Доступ: с этого же компьютера — свободно (окно в трее),
-// с других узлов — только с заголовком X-TailSync-Key = ключ сети.
+// с других узлов — только с заголовком X-Roy-Key = ключ сети.
 var keyBytes = Encoding.UTF8.GetBytes(config.NetworkKey);
 app.Use(async (ctx, next) =>
 {
@@ -52,7 +52,7 @@ app.Use(async (ctx, next) =>
         return;
     }
 
-    if (ctx.Request.Headers.TryGetValue("X-TailSync-Key", out var key) &&
+    if (ctx.Request.Headers.TryGetValue("X-Roy-Key", out var key) &&
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key.ToString()), keyBytes))
     {
         await next();
@@ -67,7 +67,7 @@ app.MapGet("/api/status", (NodeConfig c, TailscaleMonitor ts) =>
 
 app.Lifetime.ApplicationStarted.Register(() =>
 {
-    log.LogInformation("TailSync запущен: узел {Node}, роль {Role}, порт {Port}, передача {Transport}, учётки {Accounts}",
+    log.LogInformation("Roy запущен: узел {Node}, роль {Role}, порт {Port}, передача {Transport}, учётки {Accounts}",
         config.NodeName, config.NodeRole, config.Port, config.TransportMode, config.AccountMode);
     log.LogInformation("Конфиг: {Path}", configPath);
     foreach (var f in config.Folders)
@@ -76,7 +76,7 @@ app.Lifetime.ApplicationStarted.Register(() =>
         log.LogInformation("Папка {Id}: {Path} ({State})", f.Id, p, Directory.Exists(p) ? "есть" : "НЕ НАЙДЕНА");
     }
 });
-app.Lifetime.ApplicationStopping.Register(() => log.LogInformation("TailSync остановлен"));
+app.Lifetime.ApplicationStopping.Register(() => log.LogInformation("Roy остановлен"));
 
 app.Run();
 return 0;

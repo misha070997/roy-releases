@@ -1,8 +1,8 @@
 services:
-  tailsync:
+  roy:
     build: .
-    image: tailsync-agent:0.0.1
-    container_name: tailsync
+    image: roy-agent:0.0.1
+    container_name: roy
     restart: unless-stopped
     # host — чтобы видеть локальную сеть (поиск узлов) и Tailscale-адрес сервера
     network_mode: host

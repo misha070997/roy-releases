@@ -1,6 +1,6 @@
-using TailSync.Core.Tailscale;
+using Roy.Core.Tailscale;
 
-namespace TailSync.Agent;
+namespace Roy.Agent;
 
 /// <summary>Раз в 30 секунд проверяет Tailscale и хранит последний результат.</summary>
 public sealed class TailscaleMonitor(ILogger<TailscaleMonitor> log) : BackgroundService

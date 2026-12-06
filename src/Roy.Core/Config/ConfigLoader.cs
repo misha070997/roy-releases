@@ -1,24 +1,24 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace TailSync.Core.Config;
+namespace Roy.Core.Config;
 
 public static class ConfigLoader
 {
     /// <summary>
-    /// Порядок: --config путь → переменная TAILSYNC_CONFIG →
-    /// Windows: %ProgramData%\TailSync\config.json, Linux: /config/config.json.
+    /// Порядок: --config путь → переменная ROY_CONFIG →
+    /// Windows: %ProgramData%\Roy\config.json, Linux: /config/config.json.
     /// </summary>
     public static string ResolveConfigPath(string[] args)
     {
         var i = Array.IndexOf(args, "--config");
         if (i >= 0 && i + 1 < args.Length) return args[i + 1];
 
-        var env = Environment.GetEnvironmentVariable("TAILSYNC_CONFIG");
+        var env = Environment.GetEnvironmentVariable("ROY_CONFIG");
         if (!string.IsNullOrWhiteSpace(env)) return env;
 
         return OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TailSync", "config.json")
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Roy", "config.json")
             : "/config/config.json";
     }
 
@@ -28,7 +28,7 @@ public static class ConfigLoader
         if (File.Exists(path))
         {
             var json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize(json, TailSyncJsonContext.Default.NodeConfig) ?? new NodeConfig();
+            return JsonSerializer.Deserialize(json, RoyJsonContext.Default.NodeConfig) ?? new NodeConfig();
         }
 
         var config = new NodeConfig
@@ -63,7 +63,7 @@ public static class ConfigLoader
     public static void Save(string path, NodeConfig config)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, JsonSerializer.Serialize(config, TailSyncJsonContext.Default.NodeConfig));
+        File.WriteAllText(path, JsonSerializer.Serialize(config, RoyJsonContext.Default.NodeConfig));
     }
 
     /// <summary>Раскрывает переменные в пути: %USERPROFILE%, %DESKTOP% и т.п.</summary>

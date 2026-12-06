@@ -1,4 +1,4 @@
-namespace TailSync.Core.Config;
+namespace Roy.Core.Config;
 
 /// <summary>Настройки одного узла (config.json).</summary>
 public sealed class NodeConfig
@@ -24,7 +24,7 @@ public sealed class NodeConfig
     /// <summary>Папка приёма Taildrop (inbox). Пусто — по умолчанию рядом с конфигом.</summary>
     public string TaildropInbox { get; set; } = "";
 
-    /// <summary>service-account (скрытая учётка tailsync-svc) | mapping (сопоставление учёток).</summary>
+    /// <summary>service-account (скрытая учётка roy-svc) | mapping (сопоставление учёток).</summary>
     public string AccountMode { get; set; } = AccountModes.ServiceAccount;
 
     /// <summary>Сопоставление учёток для режима mapping: ключ — "узел\учётка" автора, значение — местная учётка.</summary>

@@ -1,9 +1,9 @@
-#requires -RunAsAdministrator
+﻿#requires -RunAsAdministrator
 <#
-  Установка агента TailSync службой Windows.
-  Запускать из папки, где лежит TailSync.Agent.exe.
+  Установка агента Roy службой Windows.
+  Запускать из папки, где лежит Roy.Agent.exe.
 
-  -AccountMode ServiceAccount  (по умолчанию) — создаёт скрытую учётку tailsync-svc
+  -AccountMode ServiceAccount  (по умолчанию) — создаёт скрытую учётку roy-svc
                                со случайным паролем, служба работает под ней.
   -AccountMode Mapping         — служба работает как LocalSystem, учётки не создаются.
   -Folders                     — папки, на которые выдать права служебной учётке.
@@ -12,18 +12,18 @@ param(
     [ValidateSet('ServiceAccount', 'Mapping')]
     [string]$AccountMode = 'ServiceAccount',
     [string[]]$Folders = @(),
-    [string]$InstallDir = "$env:ProgramFiles\TailSync"
+    [string]$InstallDir = "$env:ProgramFiles\Roy"
 )
 
 $ErrorActionPreference = 'Stop'
-$ServiceName = 'TailSync'
-$SvcUser = 'tailsync-svc'
-$DataDir = Join-Path $env:ProgramData 'TailSync'
+$ServiceName = 'Roy'
+$SvcUser = 'roy-svc'
+$DataDir = Join-Path $env:ProgramData 'Roy'
 
 # 1. Файлы
 New-Item -ItemType Directory -Force $InstallDir, $DataDir | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'TailSync.Agent.exe') $InstallDir -Force
-$exe = Join-Path $InstallDir 'TailSync.Agent.exe'
+Copy-Item (Join-Path $PSScriptRoot 'Roy.Agent.exe') $InstallDir -Force
+$exe = Join-Path $InstallDir 'Roy.Agent.exe'
 
 # 2. Остановить старую службу, если есть
 if (Get-Service $ServiceName -ErrorAction SilentlyContinue) {
@@ -33,8 +33,8 @@ if (Get-Service $ServiceName -ErrorAction SilentlyContinue) {
 }
 
 function Add-UserRight([string]$Sid, [string]$Right) {
-    $tmp = Join-Path $env:TEMP "tailsync-secpol-$([guid]::NewGuid()).inf"
-    $db = Join-Path $env:TEMP "tailsync-secpol-$([guid]::NewGuid()).sdb"
+    $tmp = Join-Path $env:TEMP "roy-secpol-$([guid]::NewGuid()).inf"
+    $db = Join-Path $env:TEMP "roy-secpol-$([guid]::NewGuid()).sdb"
     secedit /export /cfg $tmp /areas USER_RIGHTS | Out-Null
     $lines = Get-Content $tmp
     $line = $lines | Where-Object { $_ -like "$Right *" }
@@ -59,7 +59,7 @@ if ($AccountMode -eq 'ServiceAccount') {
         Set-LocalUser $SvcUser -Password $pass -PasswordNeverExpires $true
     } else {
         New-LocalUser $SvcUser -Password $pass -PasswordNeverExpires -UserMayNotChangePassword `
-            -Description 'TailSync service account' | Out-Null
+            -Description 'Roy service account' | Out-Null
     }
 
     # Скрыть с экрана входа
@@ -81,14 +81,14 @@ if ($AccountMode -eq 'ServiceAccount') {
         else { Write-Warning "Папка не найдена: $p" }
     }
 
-    New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'TailSync' `
+    New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'Roy' `
         -Description 'Синхронизация файлов между узлами' -StartupType Automatic `
         -Credential (New-Object PSCredential ".\$SvcUser", $pass) | Out-Null
     $plain = $null
 }
 else {
     # 3b. LocalSystem, учётки не создаются (сопоставление настраивается в config.json → accountMap)
-    New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'TailSync' `
+    New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'Roy' `
         -Description 'Синхронизация файлов между узлами' -StartupType Automatic | Out-Null
 }
 
@@ -100,10 +100,10 @@ if ($AccountMode -eq 'ServiceAccount') { icacls $DataDir /grant "${SvcUser}:(OI)
 sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
 
 # 6. Порт агента в брандмауэре (только частные сети; Tailscale-интерфейс — частная сеть)
-if (-not (Get-NetFirewallRule -DisplayName 'TailSync Agent' -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -DisplayName 'TailSync Agent' -Direction Inbound -Protocol TCP -LocalPort 47800 `
+if (-not (Get-NetFirewallRule -DisplayName 'Roy Agent' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName 'Roy Agent' -Direction Inbound -Protocol TCP -LocalPort 47800 `
         -Profile Private -Action Allow | Out-Null
 }
 
 Start-Service $ServiceName
-Write-Host "Готово. Служба TailSync запущена ($AccountMode). Конфиг: $DataDir\config.json"
+Write-Host "Готово. Служба Roy запущена ($AccountMode). Конфиг: $DataDir\config.json"

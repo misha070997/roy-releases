@@ -1,7 +1,7 @@
-using TailSync.Core.Config;
-using TailSync.Core.Tailscale;
+using Roy.Core.Config;
+using Roy.Core.Tailscale;
 
-namespace TailSync.Core.Status;
+namespace Roy.Core.Status;
 
 public sealed record AgentStatus(
     string NodeName,

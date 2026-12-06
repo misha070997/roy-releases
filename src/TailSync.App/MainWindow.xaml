@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="TailSync.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="TailSync">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid Padding="20" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Заголовок -->
+        <StackPanel Grid.Row="0" Spacing="2">
+            <TextBlock x:Name="NodeName" Text="TailSync" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <TextBlock x:Name="NodeInfo" Text="Подключение к агенту…" Opacity="0.7" />
+        </StackPanel>
+
+        <!-- Tailscale не установлен / не подключён -->
+        <InfoBar x:Name="TailscaleBar" Grid.Row="1" IsClosable="False" IsOpen="False">
+            <InfoBar.ActionButton>
+                <Button x:Name="InstallTailscale" Content="Установить" Click="InstallTailscale_Click" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+
+        <!-- Режимы -->
+        <Grid Grid.Row="2" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition /><RowDefinition /><RowDefinition />
+            </Grid.RowDefinitions>
+            <TextBlock Text="Tailscale" Opacity="0.7" />
+            <TextBlock x:Name="TailscaleState" Grid.Column="1" Text="—" />
+            <TextBlock Grid.Row="1" Text="Передача" Opacity="0.7" />
+            <TextBlock x:Name="TransportState" Grid.Row="1" Grid.Column="1" Text="—" />
+            <TextBlock Grid.Row="2" Text="Учётки" Opacity="0.7" />
+            <TextBlock x:Name="AccountState" Grid.Row="2" Grid.Column="1" Text="—" />
+        </Grid>
+
+        <!-- Папки -->
+        <StackPanel Grid.Row="3" Spacing="8">
+            <TextBlock Text="Папки" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <ItemsControl x:Name="Folders" />
+            <TextBlock x:Name="NoFolders" Text="Папки ещё не добавлены (config.json → folders)" Opacity="0.6" Visibility="Collapsed" />
+        </StackPanel>
+
+        <Button Grid.Row="4" Content="Обновить" HorizontalAlignment="Right" Click="Refresh_Click" />
+    </Grid>
+</Window>

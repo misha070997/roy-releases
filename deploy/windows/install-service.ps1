@@ -1,0 +1,105 @@
+#requires -RunAsAdministrator
+<#
+  Установка агента TailSync службой Windows.
+  Запускать из папки, где лежит TailSync.Agent.exe.
+
+  -AccountMode ServiceAccount  (по умолчанию) — создаёт скрытую учётку tailsync-svc
+                               со случайным паролем, служба работает под ней.
+  -AccountMode Mapping         — служба работает как LocalSystem, учётки не создаются.
+  -Folders                     — папки, на которые выдать права служебной учётке.
+#>
+param(
+    [ValidateSet('ServiceAccount', 'Mapping')]
+    [string]$AccountMode = 'ServiceAccount',
+    [string[]]$Folders = @(),
+    [string]$InstallDir = "$env:ProgramFiles\TailSync"
+)
+
+$ErrorActionPreference = 'Stop'
+$ServiceName = 'TailSync'
+$SvcUser = 'tailsync-svc'
+$DataDir = Join-Path $env:ProgramData 'TailSync'
+
+# 1. Файлы
+New-Item -ItemType Directory -Force $InstallDir, $DataDir | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'TailSync.Agent.exe') $InstallDir -Force
+$exe = Join-Path $InstallDir 'TailSync.Agent.exe'
+
+# 2. Остановить старую службу, если есть
+if (Get-Service $ServiceName -ErrorAction SilentlyContinue) {
+    Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
+    sc.exe delete $ServiceName | Out-Null
+    Start-Sleep 2
+}
+
+function Add-UserRight([string]$Sid, [string]$Right) {
+    $tmp = Join-Path $env:TEMP "tailsync-secpol-$([guid]::NewGuid()).inf"
+    $db = Join-Path $env:TEMP "tailsync-secpol-$([guid]::NewGuid()).sdb"
+    secedit /export /cfg $tmp /areas USER_RIGHTS | Out-Null
+    $lines = Get-Content $tmp
+    $line = $lines | Where-Object { $_ -like "$Right *" }
+    if ($line) {
+        if ($line -notlike "*$Sid*") { $lines = $lines -replace [regex]::Escape($line), "$line,*$Sid" }
+    } else {
+        $lines = $lines -replace '^\[Privilege Rights\]$', "[Privilege Rights]`r`n$Right = *$Sid"
+    }
+    $lines | Set-Content $tmp -Encoding Unicode
+    secedit /configure /db $db /cfg $tmp /areas USER_RIGHTS | Out-Null
+    Remove-Item $tmp, $db -Force -ErrorAction SilentlyContinue
+}
+
+if ($AccountMode -eq 'ServiceAccount') {
+    # 3a. Скрытая учётка со случайным паролем (его никто не знает и не вводит)
+    $bytes = New-Object byte[] 48
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $plain = [Convert]::ToBase64String($bytes) + 'aA1!'
+    $pass = ConvertTo-SecureString $plain -AsPlainText -Force
+
+    if (Get-LocalUser $SvcUser -ErrorAction SilentlyContinue) {
+        Set-LocalUser $SvcUser -Password $pass -PasswordNeverExpires $true
+    } else {
+        New-LocalUser $SvcUser -Password $pass -PasswordNeverExpires -UserMayNotChangePassword `
+            -Description 'TailSync service account' | Out-Null
+    }
+
+    # Скрыть с экрана входа
+    $hide = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+    New-Item $hide -Force | Out-Null
+    New-ItemProperty $hide -Name $SvcUser -Value 0 -PropertyType DWord -Force | Out-Null
+
+    # Права: вход как служба; запрет входа на ПК и по RDP
+    $sid = (Get-LocalUser $SvcUser).SID.Value
+    Add-UserRight $sid 'SeServiceLogonRight'
+    Add-UserRight $sid 'SeDenyInteractiveLogonRight'
+    Add-UserRight $sid 'SeDenyRemoteInteractiveLogonRight'
+
+    # Доступ к данным службы и папкам синхронизации
+    icacls $DataDir /grant "${SvcUser}:(OI)(CI)M" /T | Out-Null
+    foreach ($f in $Folders) {
+        $p = [Environment]::ExpandEnvironmentVariables($f)
+        if (Test-Path $p) { icacls $p /grant "${SvcUser}:(OI)(CI)M" /T | Out-Null; Write-Host "Права выданы: $p" }
+        else { Write-Warning "Папка не найдена: $p" }
+    }
+
+    New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'TailSync' `
+        -Description 'Синхронизация файлов между узлами' -StartupType Automatic `
+        -Credential (New-Object PSCredential ".\$SvcUser", $pass) | Out-Null
+    $plain = $null
+}
+else {
+    # 3b. LocalSystem, учётки не создаются (сопоставление настраивается в config.json → accountMap)
+    New-Service -Name $ServiceName -BinaryPathName "`"$exe`"" -DisplayName 'TailSync' `
+        -Description 'Синхронизация файлов между узлами' -StartupType Automatic | Out-Null
+}
+
+# 4. Перезапуск при сбое
+sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
+
+# 5. Порт агента в брандмауэре (только частные сети; Tailscale-интерфейс — частная сеть)
+if (-not (Get-NetFirewallRule -DisplayName 'TailSync Agent' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName 'TailSync Agent' -Direction Inbound -Protocol TCP -LocalPort 47800 `
+        -Profile Private -Action Allow | Out-Null
+}
+
+Start-Service $ServiceName
+Write-Host "Готово. Служба TailSync запущена ($AccountMode). Конфиг: $DataDir\config.json"

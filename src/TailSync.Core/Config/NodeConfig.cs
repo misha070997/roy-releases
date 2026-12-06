@@ -1,0 +1,71 @@
+namespace TailSync.Core.Config;
+
+/// <summary>Настройки одного узла (config.json).</summary>
+public sealed class NodeConfig
+{
+    /// <summary>Имя узла в сети. По умолчанию — имя компьютера.</summary>
+    public string NodeName { get; set; } = Environment.MachineName;
+
+    /// <summary>worker — ПК (актуальные файлы), archive — сервер (полная копия + .versions).</summary>
+    public string NodeRole { get; set; } = NodeRoles.Worker;
+
+    /// <summary>Общий ключ сети. Одинаковый на всех узлах.</summary>
+    public string NetworkKey { get; set; } = "";
+
+    /// <summary>Приоритет временного хранения истории, если архивов нет в сети (больше — важнее).</summary>
+    public int Priority { get; set; } = 0;
+
+    public string ListenAddress { get; set; } = "0.0.0.0";
+    public int Port { get; set; } = 47800;
+
+    /// <summary>agent | taildrop | mixed (Taildrop основной, агент запасной).</summary>
+    public string TransportMode { get; set; } = TransportModes.Agent;
+
+    /// <summary>Папка приёма Taildrop (inbox). Пусто — по умолчанию рядом с конфигом.</summary>
+    public string TaildropInbox { get; set; } = "";
+
+    /// <summary>service-account (скрытая учётка tailsync-svc) | mapping (сопоставление учёток).</summary>
+    public string AccountMode { get; set; } = AccountModes.ServiceAccount;
+
+    /// <summary>Сопоставление учёток для режима mapping: ключ — "узел\учётка" автора, значение — местная учётка.</summary>
+    public Dictionary<string, string> AccountMap { get; set; } = new();
+
+    /// <summary>Ставить Tailscale без вопроса, если его нет.</summary>
+    public bool TailscaleAutoInstall { get; set; } = false;
+
+    /// <summary>Папка логов. Пусто — рядом с конфигом.</summary>
+    public string LogDirectory { get; set; } = "";
+
+    public List<SyncFolder> Folders { get; set; } = new();
+
+    /// <summary>Маски исключений. По умолчанию пусто.</summary>
+    public List<string> Exclude { get; set; } = new();
+}
+
+public sealed class SyncFolder
+{
+    /// <summary>Одинаковый Id на всех узлах = одна и та же папка.</summary>
+    public string Id { get; set; } = "";
+
+    /// <summary>Путь, можно с переменными: %USERPROFILE%\Documents, %DESKTOP%.</summary>
+    public string Path { get; set; } = "";
+}
+
+public static class NodeRoles
+{
+    public const string Worker = "worker";
+    public const string Archive = "archive";
+}
+
+public static class TransportModes
+{
+    public const string Agent = "agent";
+    public const string Taildrop = "taildrop";
+    public const string Mixed = "mixed";
+}
+
+public static class AccountModes
+{
+    public const string ServiceAccount = "service-account";
+    public const string Mapping = "mapping";
+}

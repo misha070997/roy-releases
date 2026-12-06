@@ -38,11 +38,20 @@ public sealed class NodeConfig
 
     public List<SyncFolder> Folders { get; set; } = new();
 
-    /// <summary>Другие узлы: "pc2:47800", "100.64.0.2:47800" или "http://nas:47800". Этап 1 — список вручную.</summary>
+    /// <summary>Другие узлы: "pc2:47800", "100.64.0.2:47800" или "http://nas:47800". Необязательно: узлы находятся сами через Tailscale и локальную сеть.</summary>
     public List<string> Peers { get; set; } = new();
 
     /// <summary>Как часто опрашивать узлы и пересканировать папки (секунды). Изменения на диске ловятся сразу.</summary>
     public int SyncIntervalSeconds { get; set; } = 15;
+
+    /// <summary>Искать узлы в локальной сети UDP-маяками (работает и без Tailscale).</summary>
+    public bool LanDiscovery { get; set; } = true;
+
+    /// <summary>UDP-порт маяков. Одинаковый на всех узлах.</summary>
+    public int DiscoveryPort { get; set; } = 47801;
+
+    /// <summary>Пробовать устройства из Tailscale (на них агент слушает тот же port).</summary>
+    public bool TailscalePeers { get; set; } = true;
 
     /// <summary>Маски исключений. По умолчанию пусто.</summary>
     public List<string> Exclude { get; set; } = new();

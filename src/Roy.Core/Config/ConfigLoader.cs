@@ -69,6 +69,8 @@ public static class ConfigLoader
         foreach (var p in c.Peers)
             if (TryPeerUri(p) is null)
                 errors.Add($"peers: не понимаю адрес «{p}» (пример: pc2:47800).");
+        if (c.DiscoveryPort is < 1 or > 65535 || c.DiscoveryPort == c.Port)
+            errors.Add("discoveryPort: 1–65535 и не равен port.");
         if (c.SyncIntervalSeconds is < 5 or > 3600)
             errors.Add("syncIntervalSeconds: от 5 до 3600.");
         return errors;

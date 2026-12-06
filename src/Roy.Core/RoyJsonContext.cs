@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Roy.Core.Config;
+using Roy.Core.Discovery;
 using Roy.Core.Status;
 using Roy.Core.Sync;
 
@@ -15,4 +16,6 @@ namespace Roy.Core;
 [JsonSerializable(typeof(AgentStatus))]
 [JsonSerializable(typeof(FolderIndexData))]
 [JsonSerializable(typeof(List<FolderSyncStatus>))]
+[JsonSerializable(typeof(NodeHello))]
+[JsonSerializable(typeof(List<PeerNodeStatus>))]
 public partial class RoyJsonContext : JsonSerializerContext;

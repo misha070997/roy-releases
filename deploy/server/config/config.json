@@ -22,8 +22,14 @@
     { "id": "sync", "path": "/data/Sync" }
   ],
   "exclude": [],
-  // Другие узлы: имя в Tailscale или IP и порт. Пример: ["pc1:47800", "100.64.0.5:47800"]
+  // Узлы находятся сами (локальная сеть, Tailscale). Сюда — только те, кого не видно:
+  // имя или IP и порт. Пример: ["pc1:47800", "100.64.0.5:47800"]
   "peers": [],
+  // Поиск в локальной сети UDP-маяками (в Docker нужен network_mode: host)
+  "lanDiscovery": true,
+  "discoveryPort": 47801,
+  // Устройства Tailscale (внутри контейнера команды tailscale нет — там работает LAN и peers)
+  "tailscalePeers": true,
   // Как часто опрашивать узлы, секунды
   "syncIntervalSeconds": 15
 }

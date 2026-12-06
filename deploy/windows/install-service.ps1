@@ -104,6 +104,11 @@ if (-not (Get-NetFirewallRule -DisplayName 'Roy Agent' -ErrorAction SilentlyCont
     New-NetFirewallRule -DisplayName 'Roy Agent' -Direction Inbound -Protocol TCP -LocalPort 47800 `
         -Profile Private -Action Allow | Out-Null
 }
+# UDP-маяки поиска узлов в локальной сети
+if (-not (Get-NetFirewallRule -DisplayName 'Roy Discovery' -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -DisplayName 'Roy Discovery' -Direction Inbound -Protocol UDP -LocalPort 47801 `
+        -Profile Private -Action Allow | Out-Null
+}
 
 Start-Service $ServiceName
 Write-Host "Готово. Служба Roy запущена ($AccountMode). Конфиг: $DataDir\config.json"

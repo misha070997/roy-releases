@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Roy.Core;
 using Roy.Core.Config;
+using Roy.Core.Discovery;
 using Roy.Core.Sync;
 
 namespace Roy.Agent;
@@ -21,9 +22,12 @@ public sealed class SyncService : BackgroundService
     private readonly ILogger<SyncService> _log;
     private readonly Dictionary<string, FolderRuntime> _folders = new(StringComparer.OrdinalIgnoreCase);
 
-    public SyncService(NodeConfig cfg, ILogger<SyncService> log, StatePaths paths)
+    private readonly PeerDirectory _peers;
+
+    public SyncService(NodeConfig cfg, ILogger<SyncService> log, StatePaths paths, PeerDirectory peers)
     {
         _cfg = cfg;
+        _peers = peers;
         _log = log;
         foreach (var f in cfg.Folders)
             _folders[f.Id] = new FolderRuntime(f.Id, ConfigLoader.ExpandPath(f.Path), FolderIndex.Load(f.Id, paths.StateDir));
@@ -76,19 +80,18 @@ public sealed class SyncService : BackgroundService
         if (changes > 0) _log.LogInformation("Папка {Id}: локальных изменений {Count}", f.Id, changes);
         f.Index.Save();
 
-        foreach (var peer in _cfg.Peers)
+        foreach (var (node, address) in _peers.Online())
         {
-            await PullAsync(f, peer, ct);
+            await PullAsync(f, node, address, ct);
             f.Index.Save();
         }
     }
 
     // ---------- получение изменений с узла ----------
 
-    private async Task PullAsync(FolderRuntime f, string peer, CancellationToken ct)
+    private async Task PullAsync(FolderRuntime f, string peer, Uri baseUri, CancellationToken ct)
     {
         var st = f.PeerState(peer);
-        var baseUri = ConfigLoader.TryPeerUri(peer)!;
         try
         {
             using var req = Request(new Uri(baseUri, $"api/sync/{f.Id}/index"));
@@ -262,18 +265,16 @@ public sealed class SyncService : BackgroundService
     public List<FolderSyncStatus> GetStatus() =>
         _folders.Values.Select(f => new FolderSyncStatus(
             f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan,
-            _cfg.Peers.Select(p =>
-            {
-                var s = f.PeerState(p);
-                return new PeerSyncStatus(p, s.Ok, s.LastSuccess, s.LastApplied, s.Error);
-            }).ToList())).ToList();
+            f.PeerStates().Select(p =>
+                new PeerSyncStatus(p.Peer, p.State.Ok, p.State.LastSuccess, p.State.LastApplied, p.State.Error)).ToList()))
+        .ToList();
 
     // ---------- служебное ----------
 
     private HttpRequestMessage Request(Uri url)
     {
         var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.Add("X-Roy-Key", _cfg.NetworkKey);
+        req.Headers.Add(RoyAuth.Header, RoyAuth.SignRequest(_cfg.NetworkKey, "GET", url.PathAndQuery));
         return req;
     }
 
@@ -340,6 +341,11 @@ public sealed class FolderRuntime(string id, string root, FolderIndex index)
             if (!_peers.TryGetValue(peer, out var s)) _peers[peer] = s = new PeerRuntime();
             return s;
         }
+    }
+
+    public List<(string Peer, PeerRuntime State)> PeerStates()
+    {
+        lock (_peers) return _peers.OrderBy(p => p.Key).Select(p => (p.Key, p.Value)).ToList();
     }
 }
 

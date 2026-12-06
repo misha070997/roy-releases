@@ -4,6 +4,8 @@ namespace Roy.Core.Tailscale;
 
 public sealed record TailscaleInfo(bool Installed, bool Running, string? Version, string? ExePath);
 
+public sealed record TailscalePeer(string HostName, string Ip, bool Online);
+
 /// <summary>Проверка, установлен ли Tailscale и отвечает ли он.</summary>
 public static class TailscaleProbe
 {
@@ -32,6 +34,36 @@ public static class TailscaleProbe
 
         var (statusCode, _) = await RunAsync(exe, "status", ct);
         return new TailscaleInfo(true, statusCode == 0, version, exe);
+    }
+
+    /// <summary>IPv4-адреса устройств Tailscale, которые сейчас в сети (из `tailscale status --json`).</summary>
+    public static async Task<List<TailscalePeer>> ListPeersAsync(string exe, CancellationToken ct = default)
+    {
+        var result = new List<TailscalePeer>();
+        var (code, output) = await RunAsync(exe, "status --json", ct);
+        if (code != 0) return result;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(output);
+            if (!doc.RootElement.TryGetProperty("Peer", out var peers) ||
+                peers.ValueKind != System.Text.Json.JsonValueKind.Object) return result;
+            foreach (var p in peers.EnumerateObject())
+            {
+                var v = p.Value;
+                var online = v.TryGetProperty("Online", out var o) && o.ValueKind == System.Text.Json.JsonValueKind.True;
+                var host = v.TryGetProperty("HostName", out var h) ? h.GetString() ?? "" : "";
+                if (!v.TryGetProperty("TailscaleIPs", out var ips) || ips.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+                foreach (var ip in ips.EnumerateArray())
+                {
+                    var s = ip.GetString();
+                    if (s is not null && System.Net.IPAddress.TryParse(s, out var a) &&
+                        a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        result.Add(new TailscalePeer(host, s, online));
+                }
+            }
+        }
+        catch (System.Text.Json.JsonException) { }
+        return result;
     }
 
     public static async Task<(int Code, string Output)> RunAsync(string exe, string args, CancellationToken ct)

@@ -3,7 +3,9 @@ using System.Security.Cryptography;
 using System.Text;
 using Roy.Agent;
 using Roy.Core;
+using Microsoft.AspNetCore.Http.Features;
 using Roy.Core.Config;
+using Roy.Core.Discovery;
 using Roy.Core.Logging;
 using Roy.Core.Status;
 using Roy.Core.Sync;
@@ -38,6 +40,8 @@ builder.Services.AddSingleton(config);
 builder.Services.AddSingleton<TailscaleMonitor>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TailscaleMonitor>());
 builder.Services.AddSingleton(new StatePaths(ConfigLoader.ResolveStateDirectory(configPath)));
+builder.Services.AddSingleton<PeerDirectory>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PeerDirectory>());
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SyncService>());
 
@@ -51,6 +55,15 @@ app.Use(async (ctx, next) =>
 {
     var ip = ctx.Connection.RemoteIpAddress;
     if (ip is not null && IPAddress.IsLoopback(ip) && ctx.Request.Path.StartsWithSegments("/api/status"))
+    {
+        await next();
+        return;
+    }
+
+    // Узлы подписывают запросы (ключ по сети не идёт). X-Roy-Key оставлен для ручной проверки через curl.
+    if (ctx.Request.Headers.TryGetValue(RoyAuth.Header, out var sig) &&
+        ctx.Features.Get<IHttpRequestFeature>()?.RawTarget is { } target &&
+        RoyAuth.VerifyRequest(config.NetworkKey, sig.ToString(), ctx.Request.Method, target))
     {
         await next();
         return;
@@ -70,6 +83,10 @@ app.MapGet("/api/status", (NodeConfig c, TailscaleMonitor ts) =>
     StatusBuilder.Build(c, startedAt, ts.Current));
 
 app.MapGet("/api/status/sync", (SyncService s) => s.GetStatus());
+app.MapGet("/api/status/peers", (PeerDirectory d) => d.GetStatus());
+
+app.MapGet("/api/hello", (string? nonce, PeerDirectory d) =>
+    nonce is { Length: >= 16 and <= 64 } ? Results.Json(d.Hello(nonce), RoyJsonContext.Default.NodeHello) : Results.BadRequest());
 
 app.MapGet("/api/sync/{id}/index", (string id, SyncService s) =>
     s.Find(id) is { } f
@@ -88,7 +105,9 @@ app.Lifetime.ApplicationStarted.Register(() =>
         var p = ConfigLoader.ExpandPath(f.Path);
         log.LogInformation("Папка {Id}: {Path} ({State})", f.Id, p, Directory.Exists(p) ? "есть" : "НЕ НАЙДЕНА");
     }
-    log.LogInformation("Узлы: {Peers}", config.Peers.Count == 0 ? "не указаны (синхронизации нет)" : string.Join(", ", config.Peers));
+    log.LogInformation("Поиск узлов: Tailscale {Ts}, локальная сеть {Lan}, вручную: {Peers}",
+        config.TailscalePeers ? "да" : "нет", config.LanDiscovery ? "да" : "нет",
+        config.Peers.Count == 0 ? "нет" : string.Join(", ", config.Peers));
 });
 app.Lifetime.ApplicationStopping.Register(() => log.LogInformation("Roy остановлен"));
 

@@ -35,6 +35,22 @@ public sealed class AgentClient(int port)
     public Task<List<FileVersionInfo>?> HistoryAsync(string folder, string path) =>
         GetAsync($"api/local/history/{Uri.EscapeDataString(folder)}?path={Uri.EscapeDataString(path)}", RoyJsonContext.Default.ListFileVersionInfo);
 
+    public Task<Roy.Core.Fleet.FleetSettings?> FleetAsync() => GetAsync("api/local/fleet", RoyJsonContext.Default.FleetSettings);
+
+    /// <summary>Этап 7: отправить подписанное обновление выбранным узлам (через агента этого ПК).</summary>
+    public async Task<List<Roy.Core.Fleet.UpdateResult>> PublishUpdateAsync(UpdateSigning.Package p, IEnumerable<string> targets)
+    {
+        var url = $"{Base}api/local/update?v={Uri.EscapeDataString(p.Version)}&sha={p.Sha256}&size={p.Size}" +
+                  $"&sig={Uri.EscapeDataString(p.Signature)}&targets={Uri.EscapeDataString(string.Join(',', targets))}";
+        using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(p.Data) };
+        req.Headers.Add("X-Roy-Local", "1");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        using var resp = await UploadHttp.SendAsync(req, cts.Token);
+        return await resp.Content.ReadFromJsonAsync(RoyJsonContext.Default.ListUpdateResult, cts.Token) ?? [];
+    }
+
+    private static readonly HttpClient UploadHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+
     public async Task<HistoryRestoreResult> RestoreAsync(string folder, string path, string version, string? node)
     {
         var url = $"{Base}api/local/history/{Uri.EscapeDataString(folder)}/restore?path={Uri.EscapeDataString(path)}" +

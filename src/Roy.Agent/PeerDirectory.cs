@@ -17,7 +17,7 @@ namespace Roy.Agent;
 /// Адреса-кандидаты: peers из конфига, устройства Tailscale, UDP-маяки в локальной сети.
 /// Каждый кандидат пингуется подписанным /api/hello; у узла выбирается самый быстрый путь.
 /// </summary>
-public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<PeerDirectory> log) : BackgroundService
+public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetState fleet, ILogger<PeerDirectory> log) : BackgroundService
 {
     private static readonly TimeSpan Round = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan HintTtl = TimeSpan.FromMinutes(2);
@@ -37,6 +37,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
     private readonly Dictionary<string, NodeState> _nodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Role, int Priority)> _info = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<NodeReach>> _reach = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Version, string? Fleet)> _meta = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Узлы на связи с ролью и приоритетом (этап 4: кто хранит историю).</summary>
     public List<(string Node, string Role, int Priority)> OnlineRoles()
@@ -56,8 +57,16 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
             return _nodes.Values.Where(n => n.Best is not null).Select(n => (n.Name, n.Best!)).ToList();
     }
 
+    /// <summary>Этап 7: у кого на связи какие общие настройки (метка «номер:узел»).</summary>
+    public List<(string Node, Uri Address, string? Fleet)> OnlineFleet()
+    {
+        lock (_lock)
+            return _nodes.Values.Where(n => n.Best is not null)
+                .Select(n => (n.Name, n.Best!, _meta.TryGetValue(n.Name, out var m) ? m.Fleet : null)).ToList();
+    }
+
     public NodeHello Hello(string nonce) =>
-        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName), cfg.Priority, Reach());
+        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName), cfg.Priority, Reach(), fleet.Current?.Stamp);
 
     /// <summary>Кого видим мы — соседи по этому списку строят пути через нас (если пересылка включена).</summary>
     private List<NodeReach> Reach()
@@ -81,7 +90,8 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
                     .Select(c => new PeerRouteStatus(c.Uri.Authority, c.Via, c.Ok, c.LatencyMs, c.Error)).ToList();
                 var best = n.Best is null || n.RelayVia is not null ? null : _candidates.GetValueOrDefault(n.Best);
                 return new PeerNodeStatus(n.Name, n.Best is not null, n.Best?.Authority,
-                    n.RelayVia is null ? best?.Via : "relay", n.Ms, n.LastSeen, routes, n.RelayVia);
+                    n.RelayVia is null ? best?.Via : "relay", n.Ms, n.LastSeen, routes, n.RelayVia,
+                    _meta.TryGetValue(n.Name, out var m) ? m.Version : null);
             }).ToList();
         }
     }
@@ -209,6 +219,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
                 {
                     _info[h.Node] = (h.Role, h.Priority);
                     _reach[h.Node] = h.Reach?.Take(MaxCandidates).ToList() ?? [];
+                    _meta[h.Node] = (h.Version, h.Fleet);
                 }
                 if (c.Self) c.NextTry = DateTimeOffset.Now + TimeSpan.FromHours(1);
                 c.LatencyMs = c.LatencyMs is { } old ? (old + ms) / 2 : ms; // сглаживание скачков

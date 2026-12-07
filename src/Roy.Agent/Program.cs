@@ -7,6 +7,7 @@ using Roy.Core;
 using Microsoft.AspNetCore.Http.Features;
 using Roy.Core.Config;
 using Roy.Core.Discovery;
+using Roy.Core.Fleet;
 using Roy.Core.Logging;
 using Roy.Core.Status;
 using Roy.Core.Sync;
@@ -18,6 +19,12 @@ var configPath = ConfigLoader.ResolveConfigPath(args);
 var config = ConfigLoader.LoadOrCreate(configPath);
 var logDir = ConfigLoader.ResolveLogDirectory(config, configPath);
 var startedAt = DateTimeOffset.Now;
+
+// Этап 7: общие настройки сети поверх config.json (только с верной подписью ключом этой сети).
+var stateDir = ConfigLoader.ResolveStateDirectory(configPath);
+var fleetNow = FleetStore.Load(stateDir);
+if (fleetNow is not null && !FleetStore.Verify(fleetNow, config.NetworkKey)) fleetNow = null;
+if (fleetNow is not null) FleetStore.ApplyTo(fleetNow, config);
 
 var configErrors = ConfigLoader.Validate(config);
 if (configErrors.Count > 0)
@@ -40,7 +47,11 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services.AddSingleton(config);
 builder.Services.AddSingleton<TailscaleMonitor>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TailscaleMonitor>());
-builder.Services.AddSingleton(new StatePaths(ConfigLoader.ResolveStateDirectory(configPath)));
+builder.Services.AddSingleton(new StatePaths(stateDir));
+builder.Services.AddSingleton(new FleetState(fleetNow));
+builder.Services.AddSingleton<Restarter>();
+builder.Services.AddSingleton<UpdateService>();
+builder.Services.AddHostedService<FleetService>();
 builder.Services.AddSingleton<PeerDirectory>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PeerDirectory>());
 builder.Services.AddSingleton<SyncService>();
@@ -134,8 +145,30 @@ app.MapGet("/api/local/history/{id}", (string id, string path, SyncService s, Ca
 app.MapPost("/api/local/history/{id}/restore", (string id, string path, string v, string? node, SyncService s, CancellationToken ct) =>
     s.RestoreAsync(id, path, v, node, ct));
 
+// Этап 7: общие настройки и обновления.
+app.MapGet("/api/fleet", (FleetState f) =>
+    f.Current is { } s ? Results.Json(s, RoyJsonContext.Default.FleetSettings) : Results.NotFound());
+app.MapPost("/api/update/offer", (string v, string sha, long size, string sig, string from, UpdateService u) =>
+    Results.Json(u.Offer(v, sha, size, sig, from), RoyJsonContext.Default.UpdateResult));
+app.MapGet("/api/update/package/{sha}", (string sha, long offset, UpdateService u, CancellationToken ct) =>
+    u.ServePackageAsync(sha, offset, ct));
+
+app.MapGet("/api/local/fleet", (FleetState f) =>
+{
+    var s = f.Current is null ? new FleetSettings() : JsonSerializer.Deserialize(
+        JsonSerializer.Serialize(f.Current, RoyJsonContext.Default.FleetSettings), RoyJsonContext.Default.FleetSettings)!;
+    s.Sig = "";
+    return Results.Json(s, RoyJsonContext.Default.FleetSettings);
+});
+app.MapPost("/api/local/update", (HttpContext ctx, string v, string sha, long size, string sig, string targets, UpdateService u) =>
+    u.PublishAsync(ctx, v, sha, size, sig, targets));
+
+app.Services.GetRequiredService<UpdateService>().Cleanup();
+
 app.Lifetime.ApplicationStarted.Register(() =>
 {
+    if (fleetNow is not null)
+        log.LogInformation("Общие настройки сети №{V} (изменил {By})", fleetNow.Version, fleetNow.By);
     log.LogInformation("Roy запущен: узел {Node}, роль {Role}, порт {Port}, передача {Transport}, учётки {Accounts}",
         config.NodeName, config.NodeRole, config.Port, config.TransportMode, config.AccountMode);
     log.LogInformation("Конфиг: {Path}", configPath);
@@ -151,4 +184,4 @@ app.Lifetime.ApplicationStarted.Register(() =>
 app.Lifetime.ApplicationStopping.Register(() => log.LogInformation("Roy остановлен"));
 
 app.Run();
-return 0;
+return Environment.ExitCode; // этап 7: 3 = перезапуск (применить настройки или обновление)

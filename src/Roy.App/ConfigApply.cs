@@ -6,6 +6,7 @@ using System.ServiceProcess;
 using System.Text.Json;
 using Roy.Core;
 using Roy.Core.Config;
+using Roy.Core.Fleet;
 
 namespace Roy.App;
 
@@ -71,6 +72,16 @@ public static class ConfigApply
             var e = JsonSerializer.Deserialize(File.ReadAllText(tmp), RoyJsonContext.Default.NodeConfig)
                     ?? throw new InvalidDataException("пустые настройки");
 
+            // Этап 7: как узел работал до правки (config.json + общие настройки сети).
+            var stateDir = ConfigLoader.ResolveStateDirectory(path);
+            var fleet = FleetStore.Load(stateDir);
+            if (fleet is not null && !FleetStore.Verify(fleet, cur.NetworkKey)) fleet = null;
+            var before = JsonSerializer.Deserialize(JsonSerializer.Serialize(cur, RoyJsonContext.Default.NodeConfig),
+                RoyJsonContext.Default.NodeConfig)!;
+            if (fleet is not null) FleetStore.ApplyTo(fleet, before);
+            var keyChanged = !string.IsNullOrWhiteSpace(e.NetworkKey) &&
+                             !string.Equals(e.NetworkKey.Trim(), cur.NetworkKey, StringComparison.OrdinalIgnoreCase);
+
             // Меняются только поля, которые есть в окне. Остальное (порт, режимы, учётки) — как было.
             cur.NodeName = e.NodeName.Trim();
             cur.NodeRole = e.NodeRole;
@@ -84,6 +95,7 @@ public static class ConfigApply
             cur.SyncIntervalSeconds = e.SyncIntervalSeconds;
             cur.HistoryDays = e.HistoryDays;
             cur.HistoryBufferHours = e.HistoryBufferHours;
+            cur.UpdateKey = e.UpdateKey.Trim();
             if (!string.IsNullOrWhiteSpace(e.NetworkKey)) cur.NetworkKey = e.NetworkKey.Trim().ToLowerInvariant();
 
             var errors = ConfigLoader.Validate(cur);
@@ -94,8 +106,20 @@ public static class ConfigApply
                 return 2;
             }
 
+            // Общие настройки расходятся на все узлы. При переходе в другую сеть берём её настройки, свои не рассылаем.
+            if (keyChanged)
+            {
+                try { File.Delete(FleetStore.PathIn(stateDir)); } catch (IOException) { }
+            }
+            else if (FleetStore.Next(fleet, before, cur, cur.NodeName) is { } next)
+            {
+                FleetStore.Sign(next, cur.NetworkKey);
+                FleetStore.Save(stateDir, next);
+            }
+
             ConfigLoader.Save(path, cur);
             GrantFolders(cur);
+            PrepareSelfUpdate();
             RestartService();
             return 0;
         }
@@ -128,6 +152,37 @@ public static class ConfigApply
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>
+    /// Этап 7 для уже установленных служб: перезапуск при выходе с кодом ошибки (sc failureflag)
+    /// и право служебной учётки заменить свой exe при обновлении.
+    /// </summary>
+    private static void PrepareSelfUpdate()
+    {
+        try
+        {
+            using (var p = Process.Start(new ProcessStartInfo("sc.exe", $"failureflag {ServiceName} 1")
+                   { CreateNoWindow = true, UseShellExecute = false }))
+                p?.WaitForExit(10_000);
+
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}");
+            var image = (k?.GetValue("ImagePath") as string)?.Trim();
+            var obj = k?.GetValue("ObjectName") as string;
+            if (image is null || obj is null || !obj.EndsWith(SvcUser, StringComparison.OrdinalIgnoreCase)) return;
+            var exe = image.StartsWith('"') ? image[1..image.IndexOf('"', 1)] : image.Split(' ')[0];
+            var dir = Path.GetDirectoryName(Environment.ExpandEnvironmentVariables(exe));
+            if (dir is null || !Directory.Exists(dir)) return;
+
+            var sid = (SecurityIdentifier)new NTAccount(SvcUser).Translate(typeof(SecurityIdentifier));
+            var di = new DirectoryInfo(dir);
+            var sec = di.GetAccessControl();
+            sec.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.Modify,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            di.SetAccessControl(sec);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or IdentityNotMappedException
+                                       or InvalidOperationException or Win32Exception) { }
     }
 
     private static void RestartService()

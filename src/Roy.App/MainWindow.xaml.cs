@@ -156,6 +156,7 @@ public sealed partial class MainWindow : Window
                 detail = $"через {via}" + (p.LatencyMs is { } ms ? $" · {ms} мс" : "");
             else
                 detail = (p.Via is null ? "напрямую" : $"напрямую ({p.Via})") + (p.LatencyMs is { } ms2 ? $" · {ms2} мс" : "");
+            if (p.Version is { } ver) detail += $" · v{ver}";
             Page.Children.Add(Row(p.Online ? "●" : "○", p.Node, detail, p.Online ? 1 : 0.6));
         }
         if (peers.Count == 0)
@@ -168,12 +169,35 @@ public sealed partial class MainWindow : Window
     private async Task RenderFoldersAsync(int token)
     {
         var sync = await _agent.SyncAsync() ?? [];
+        var fleet = await _agent.FleetAsync();
         if (token != _render) return;
         if (_cfg is null) { Page.Children.Add(Note("Настройки не загружены.")); return; }
 
         Page.Children.Add(Header("Папки"));
-        Page.Children.Add(Note("Одинаковый код папки на разных устройствах — одна и та же папка. Путь на каждом устройстве свой; " +
-                               "можно с переменными: %USERPROFILE%\\Documents, %DESKTOP%, %ONEDRIVE%."));
+        Page.Children.Add(Note("Список папок и исключения общие: добавленная или убранная здесь папка добавится или уберётся на всех устройствах. " +
+                               "Путь на каждом устройстве свой; можно с переменными: %USERPROFILE%\\Documents, %DESKTOP%, %ONEDRIVE%."));
+
+        // Этап 7: папки, добавленные на других устройствах. Путь выбирается здесь, поэтому подключаются вручную.
+        foreach (var o in Roy.Core.Fleet.FleetStore.Offered(fleet is { Version: > 0 } ? fleet : null, _cfg))
+        {
+            var accept = new Button { Content = "Подключить" };
+            accept.Click += async (_, _) =>
+            {
+                _cfg.Folders.Add(new SyncFolder { Id = o.Id, Path = o.Path });
+                MarkDirty();
+                await RenderAsync();
+            };
+            Page.Children.Add(Card(new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    Text($"Папка «{o.Id}» добавлена на другом устройстве"),
+                    Note($"Путь там: {o.Path}. После «Подключить» его можно поменять и сохранить."),
+                    accept,
+                },
+            }));
+        }
 
         foreach (var f in _cfg.Folders.ToList())
         {
@@ -195,7 +219,7 @@ public sealed partial class MainWindow : Window
             remove.Click += async (_, _) =>
             {
                 if (!await ConfirmAsync("Убрать папку?",
-                        $"Папка «{f.Id}» перестанет синхронизироваться на этом компьютере. Файлы на диске останутся как есть.",
+                        $"Папка «{f.Id}» перестанет синхронизироваться на всех устройствах. Файлы на диске останутся как есть.",
                         "Убрать")) return;
                 _cfg.Folders.Remove(f);
                 MarkDirty();
@@ -366,7 +390,7 @@ public sealed partial class MainWindow : Window
         Page.Children.Add(Number("Приоритет хранения истории (если архивов нет на связи; больше — важнее)", c.Priority, 0, 100,
             v => c.Priority = v));
 
-        Page.Children.Add(Header("Связь"));
+        Page.Children.Add(Header("Связь (общие настройки для всех устройств, кроме адресов вручную)"));
         Page.Children.Add(Toggle("Искать устройства в локальной сети", c.LanDiscovery, v => c.LanDiscovery = v));
         Page.Children.Add(Toggle("Искать устройства через Tailscale", c.TailscalePeers, v => c.TailscalePeers = v));
         Page.Children.Add(Toggle("Пересылать данные между устройствами, которые не видят друг друга", c.Relay, v => c.Relay = v));
@@ -380,7 +404,7 @@ public sealed partial class MainWindow : Window
         Page.Children.Add(peers);
         Page.Children.Add(Number("Проверять устройства раз в, секунд", c.SyncIntervalSeconds, 5, 3600, v => c.SyncIntervalSeconds = v));
 
-        Page.Children.Add(Header("История"));
+        Page.Children.Add(Header("История (общие настройки для всех устройств)"));
         Page.Children.Add(Number("Хранить старые версии, дней", c.HistoryDays, 1, 3650, v => c.HistoryDays = v));
         Page.Children.Add(Number("Держать версии на этом ПК, пока их не заберёт архив, часов", c.HistoryBufferHours, 1, 720,
             v => c.HistoryBufferHours = v));
@@ -401,7 +425,120 @@ public sealed partial class MainWindow : Window
         key.PasswordChanged += (_, _) => { c.NetworkKey = key.Password.Trim(); MarkDirty(); };
         Page.Children.Add(key);
 
+        RenderUpdates(c);
+
         Page.Children.Add(SaveBar());
+    }
+
+    // ---------- Обновления (этап 7) ----------
+
+    private void RenderUpdates(NodeConfig c)
+    {
+        Page.Children.Add(Header("Обновления"));
+        Page.Children.Add(Note("Обновления подписывает один управляющий ПК своим ключом. Остальные устройства ставят только то, " +
+                               "что подписано этим ключом, — ключа сети для этого недостаточно."));
+
+        var trusted = new TextBox
+        {
+            Header = "Ключ обновлений, которому доверяет это устройство", Text = c.UpdateKey,
+            PlaceholderText = "вставьте открытый ключ с управляющего ПК", TextWrapping = TextWrapping.Wrap,
+        };
+        trusted.TextChanged += (_, _) => { c.UpdateKey = trusted.Text.Trim(); MarkDirty(); };
+        Page.Children.Add(trusted);
+
+        if (!UpdateSigning.HasKey)
+        {
+            var make = new Button { Content = "Сделать этот ПК управляющим" };
+            make.Click += async (_, _) =>
+            {
+                if (!await ConfirmAsync("Создать ключ подписи?",
+                        "На этом ПК появится закрытый ключ подписи обновлений (зашифрован для вашей учётной записи Windows). " +
+                        "Его открытую часть нужно один раз вставить на остальных устройствах в поле «Ключ обновлений».",
+                        "Создать")) return;
+                c.UpdateKey = UpdateSigning.CreateOrGetPublicKey();
+                MarkDirty();
+                await MessageAsync("Ключ создан", "Нажмите «Сохранить», затем скопируйте открытый ключ на остальные устройства.");
+                await RenderAsync();
+            };
+            Page.Children.Add(make);
+            return;
+        }
+
+        var copy = new Button { Content = "Скопировать открытый ключ" };
+        copy.Click += async (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(UpdateSigning.PublicKey());
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            await MessageAsync("Открытый ключ", "Скопирован. Вставьте его на каждом устройстве в поле «Ключ обновлений» и сохраните. " +
+                                                "Открытый ключ не секретный.");
+        };
+        var send = new Button { Content = "Отправить обновление…" };
+        send.Click += async (_, _) => await SendUpdateAsync();
+        Page.Children.Add(Note("Этот ПК управляющий: на нём есть ключ подписи."));
+        Page.Children.Add(Buttons(copy, send));
+    }
+
+    private async Task SendUpdateAsync()
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(".zip");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        if (await picker.PickSingleFileAsync() is not { } file) return;
+
+        UpdateSigning.Package pkg;
+        try { pkg = await Task.Run(() => UpdateSigning.Prepare(file.Path)); }
+        catch (Exception ex) { await MessageAsync("Не подходит", ex.Message); return; }
+
+        var peers = await _agent.PeersAsync() ?? [];
+        var boxes = new List<CheckBox>();
+        var list = new StackPanel { Spacing = 2 };
+        void Add(string node, string? ver, bool online)
+        {
+            var newer = ver is null || Roy.Core.Fleet.UpdatePackage.IsNewer(pkg.Version, ver);
+            var cb = new CheckBox
+            {
+                Content = $"{node} · {(ver is null ? "версия неизвестна" : "v" + ver)}" + (online ? "" : " · не на связи"),
+                Tag = node, IsEnabled = online && newer, IsChecked = online && newer,
+            };
+            boxes.Add(cb);
+            list.Children.Add(cb);
+        }
+        Add(_status!.NodeName, _status.Version, true);
+        foreach (var p in peers.OrderBy(p => p.Node, StringComparer.OrdinalIgnoreCase)) Add(p.Node, p.Version, p.Online);
+
+        var dialog = new ContentDialog
+        {
+            Title = $"Обновить до v{pkg.Version}",
+            Content = new ScrollViewer
+            {
+                MaxHeight = 360,
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        Note("Отметьте устройства. Каждое проверит подпись, скачает агент с этого ПК и перезапустит службу. " +
+                             "Серверы в Docker так не обновляются — им нужен новый архив roy-server."),
+                        list,
+                    },
+                },
+            },
+            PrimaryButtonText = "Отправить", CloseButtonText = "Отмена",
+            DefaultButton = ContentDialogButton.Close, XamlRoot = Root.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var targets = boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList();
+        if (targets.Count == 0) return;
+        try
+        {
+            var results = await _agent.PublishUpdateAsync(pkg, targets);
+            await MessageAsync("Обновление отправлено", results.Count == 0 ? "Нет ответа от службы."
+                : string.Join(Environment.NewLine, results.Select(r => $"{(r.Ok ? "✓" : "✗")} {r.Node}: {r.Message}")) +
+                  Environment.NewLine + Environment.NewLine + "Новые версии появятся во вкладке «Устройства» после перезапуска.");
+        }
+        catch (Exception ex) { await MessageAsync("Не отправлено", ex.Message); }
     }
 
     // ---------- Сохранение ----------

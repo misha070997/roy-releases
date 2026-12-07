@@ -62,6 +62,9 @@ public sealed class NodeConfig
     /// <summary>Этап 5: пересылать запросы между узлами, которые не видят друг друга напрямую.</summary>
     public bool Relay { get; set; } = true;
 
+    /// <summary>Этап 7: открытый ключ подписи обновлений (base64). Пусто — обновления по сети не принимаются.</summary>
+    public string UpdateKey { get; set; } = "";
+
     /// <summary>Маски исключений. По умолчанию пусто.</summary>
     public List<string> Exclude { get; set; } = new();
 }

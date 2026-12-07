@@ -98,6 +98,10 @@ if ($AccountMode -eq 'ServiceAccount') { icacls $DataDir /grant "${SvcUser}:(OI)
 
 # 5. Перезапуск при сбое
 sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
+# Этап 7: перезапуск и при выходе с кодом ошибки (так агент применяет общие настройки и обновления)
+sc.exe failureflag $ServiceName 1 | Out-Null
+# Агент сам подменяет свой exe при обновлении (подпись пакета проверяется ключом администратора)
+if ($AccountMode -eq 'ServiceAccount') { icacls $InstallDir /grant "${SvcUser}:(OI)(CI)M" | Out-Null }
 
 # 6. Порт агента в брандмауэре (только частные сети; Tailscale-интерфейс — частная сеть)
 if (-not (Get-NetFirewallRule -DisplayName 'Roy Agent' -ErrorAction SilentlyContinue)) {

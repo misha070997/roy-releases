@@ -73,6 +73,8 @@ public static class ConfigLoader
             errors.Add("discoveryPort: 1–65535 и не равен port.");
         if (c.SyncIntervalSeconds is < 5 or > 3600)
             errors.Add("syncIntervalSeconds: от 5 до 3600.");
+        if (!string.IsNullOrWhiteSpace(c.UpdateKey) && !Fleet.UpdatePackage.IsValidPublicKey(c.UpdateKey.Trim()))
+            errors.Add("updateKey: это не открытый ключ обновлений Roy (скопируйте его с ПК администратора).");
         return errors;
     }
 

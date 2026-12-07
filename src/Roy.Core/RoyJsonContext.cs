@@ -21,4 +21,7 @@ namespace Roy.Core;
 [JsonSerializable(typeof(List<FileVersionInfo>))]
 [JsonSerializable(typeof(HistoryRestoreResult))]
 [JsonSerializable(typeof(List<LocalFileItem>))]
+[JsonSerializable(typeof(Roy.Core.Fleet.FleetSettings))]
+[JsonSerializable(typeof(Roy.Core.Fleet.UpdateResult))]
+[JsonSerializable(typeof(List<Roy.Core.Fleet.UpdateResult>))]
 public partial class RoyJsonContext : JsonSerializerContext;

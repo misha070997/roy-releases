@@ -36,13 +36,13 @@ public static class LanBeacon
 
 /// <summary>Ответ /api/hello.</summary>
 public sealed record NodeHello(string Node, string Role, string Version, string Proof, int Priority = 0,
-    List<NodeReach>? Reach = null);
+    List<NodeReach>? Reach = null, string? Fleet = null);
 
 /// <summary>Этап 5: кого узел видит (напрямую — Via = null, или через Via) и за сколько.</summary>
 public sealed record NodeReach(string Node, int Ms, int Hops, string Role, int Priority, string? Via);
 
 /// <summary>Состояние узла для окна и /api/status/peers.</summary>
 public sealed record PeerNodeStatus(string Node, bool Online, string? Address, string? Via, int? LatencyMs,
-    DateTimeOffset? LastSeen, List<PeerRouteStatus> Routes, string? RelayVia = null);
+    DateTimeOffset? LastSeen, List<PeerRouteStatus> Routes, string? RelayVia = null, string? Version = null);
 
 public sealed record PeerRouteStatus(string Address, string Via, bool Ok, int? LatencyMs, string? Error);

@@ -19,6 +19,8 @@ if ($LASTEXITCODE) { throw 'Сборка приложения не удалас�
 Copy-Item "$root\deploy\windows\*.ps1" "$out\agent\"
 Copy-Item "$root\THIRD-PARTY-NOTICES.md" $out
 Get-ChildItem "$out\agent" -Filter *.pdb | Remove-Item
+# Этап 7: номер версии для раздачи обновлений из окна
+([xml](Get-Content "$root\Directory.Build.props")).Project.PropertyGroup.Version | Set-Content "$out\version.txt" -Encoding ascii
 
 Compress-Archive -Path "$out\*" -DestinationPath "$root\out\roy-windows.zip" -Force
 Write-Host "Готово: $root\out\roy-windows.zip"

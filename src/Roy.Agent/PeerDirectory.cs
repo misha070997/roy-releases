@@ -38,7 +38,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
         lock (_lock)
             return _nodes.Values.Where(n => n.Best is not null).Select(n =>
             {
-                var i = _info.GetValueOrDefault(n.Name, (NodeRoles.Worker, 0));
+                var i = _info.TryGetValue(n.Name, out var x) ? x : (Role: NodeRoles.Worker, Priority: 0);
                 return (n.Name, i.Role, i.Priority);
             }).ToList();
     }

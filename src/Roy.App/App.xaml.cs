@@ -16,6 +16,13 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // Этап 6: служебный запуск с правами администратора (сохранить настройки, скопировать ключ) — без окна
+        if (ConfigApply.HandleArgs(Environment.GetCommandLineArgs()) is { } code)
+        {
+            Environment.Exit(code);
+            return;
+        }
+
         _window = new MainWindow();
 
         // Соглашение при первом запуске: без согласия приложение закрывается

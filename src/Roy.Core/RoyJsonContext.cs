@@ -20,4 +20,5 @@ namespace Roy.Core;
 [JsonSerializable(typeof(List<PeerNodeStatus>))]
 [JsonSerializable(typeof(List<FileVersionInfo>))]
 [JsonSerializable(typeof(HistoryRestoreResult))]
+[JsonSerializable(typeof(List<LocalFileItem>))]
 public partial class RoyJsonContext : JsonSerializerContext;

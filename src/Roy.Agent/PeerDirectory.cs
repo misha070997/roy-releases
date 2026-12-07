@@ -119,7 +119,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
         var raw = ctx.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
         var cut = raw.StartsWith("/relay/", StringComparison.Ordinal) ? raw.IndexOf('/', 7) : -1;
         var rest = cut < 0 ? "" : raw[(cut + 1)..];
-        if (!rest.StartsWith("api/", StringComparison.Ordinal) || rest.Contains("..") ||
+        if (!rest.StartsWith("api/", StringComparison.Ordinal) || rest.StartsWith("api/local", StringComparison.OrdinalIgnoreCase) || rest.Contains("..") ||
             string.Equals(node, cfg.NodeName, StringComparison.OrdinalIgnoreCase))
         { res.StatusCode = StatusCodes.Status400BadRequest; return; }
 

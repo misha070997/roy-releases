@@ -9,52 +9,47 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid x:Name="Root" Padding="20" RowSpacing="16">
+    <Grid x:Name="Root" RowSpacing="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Заголовок -->
-        <StackPanel Grid.Row="0" Spacing="2">
-            <TextBlock x:Name="NodeName" Text="Roy" Style="{StaticResource SubtitleTextBlockStyle}" />
-            <TextBlock x:Name="NodeInfo" Text="Подключение к агенту…" Opacity="0.7" />
-        </StackPanel>
+        <Grid Grid.Row="0" Padding="20,16,20,0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Spacing="2">
+                <TextBlock x:Name="NodeName" Text="Roy" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock x:Name="NodeInfo" Text="Подключение к агенту…" Opacity="0.7" TextWrapping="Wrap" />
+            </StackPanel>
+            <Button Grid.Column="1" VerticalAlignment="Top" Click="Refresh_Click" ToolTipService.ToolTip="Обновить">
+                <SymbolIcon Symbol="Refresh" />
+            </Button>
+        </Grid>
 
         <!-- Tailscale не установлен / не подключён -->
-        <InfoBar x:Name="TailscaleBar" Grid.Row="1" IsClosable="False" IsOpen="False">
+        <InfoBar x:Name="TailscaleBar" Grid.Row="1" Margin="20,0" IsClosable="False" IsOpen="False">
             <InfoBar.ActionButton>
                 <Button x:Name="InstallTailscale" Content="Установить" Click="InstallTailscale_Click" />
             </InfoBar.ActionButton>
         </InfoBar>
 
-        <!-- Режимы -->
-        <Grid Grid.Row="2" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition /><RowDefinition /><RowDefinition />
-            </Grid.RowDefinitions>
-            <TextBlock Text="Tailscale" Opacity="0.7" />
-            <TextBlock x:Name="TailscaleState" Grid.Column="1" Text="—" />
-            <TextBlock Grid.Row="1" Text="Передача" Opacity="0.7" />
-            <TextBlock x:Name="TransportState" Grid.Row="1" Grid.Column="1" Text="—" />
-            <TextBlock Grid.Row="2" Text="Учётки" Opacity="0.7" />
-            <TextBlock x:Name="AccountState" Grid.Row="2" Grid.Column="1" Text="—" />
-        </Grid>
-
-        <!-- Папки -->
-        <StackPanel Grid.Row="3" Spacing="8">
-            <TextBlock Text="Папки" Style="{StaticResource BodyStrongTextBlockStyle}" />
-            <ItemsControl x:Name="Folders" />
-            <TextBlock x:Name="NoFolders" Text="Папки ещё не добавлены (config.json → folders)" Opacity="0.6" Visibility="Collapsed" />
-        </StackPanel>
-
-        <Button Grid.Row="4" Content="Обновить" HorizontalAlignment="Right" Click="Refresh_Click" />
+        <!-- Вкладки: Устройства · Папки · История и конфликты · Управление -->
+        <NavigationView x:Name="Nav" Grid.Row="2" PaneDisplayMode="Top" IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False" SelectionChanged="Nav_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Устройства" Tag="devices" IsSelected="True" />
+                <NavigationViewItem Content="Папки" Tag="folders" />
+                <NavigationViewItem Content="История" Tag="history" />
+                <NavigationViewItem Content="Управление" Tag="manage" />
+            </NavigationView.MenuItems>
+            <ScrollViewer>
+                <StackPanel x:Name="Page" Padding="20,12,20,20" Spacing="10" />
+            </ScrollViewer>
+        </NavigationView>
     </Grid>
 </Window>

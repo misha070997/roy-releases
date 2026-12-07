@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Roy.Agent;
 using Roy.Core;
 using Microsoft.AspNetCore.Http.Features;
@@ -54,9 +55,22 @@ var keyBytes = Encoding.UTF8.GetBytes(config.NetworkKey);
 app.Use(async (ctx, next) =>
 {
     var ip = ctx.Connection.RemoteIpAddress;
-    if (ip is not null && IPAddress.IsLoopback(ip) && ctx.Request.Path.StartsWithSegments("/api/status"))
+    var loopback = ip is not null && IPAddress.IsLoopback(ip);
+    if (loopback && ctx.Request.Path.StartsWithSegments("/api/status"))
     {
         await next();
+        return;
+    }
+
+    // Этап 6: команды окна. Только с этого компьютера, только с Host = 127.0.0.1/localhost (защита от DNS rebinding)
+    // и с заголовком X-Roy-Local (браузер не пошлёт его чужой странице без CORS — защита от CSRF).
+    if (ctx.Request.Path.StartsWithSegments("/api/local"))
+    {
+        var host = ctx.Request.Host.Host;
+        if (loopback && host is "127.0.0.1" or "localhost" or "[::1]" or "::1" && ctx.Request.Headers.ContainsKey("X-Roy-Local"))
+            await next();
+        else
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
     }
 
@@ -104,6 +118,20 @@ app.MapGet("/api/history/{id}/all", (string id, string path, SyncService s, Canc
     s.ListHistoryEverywhereAsync(id, path, ct));
 app.MapGet("/api/history/{id}/file", (HttpContext ctx, string id, SyncService s) => s.ServeHistoryBlockAsync(ctx, id));
 app.MapPost("/api/history/{id}/restore", (string id, string path, string v, string? node, SyncService s, CancellationToken ct) =>
+    s.RestoreAsync(id, path, v, node, ct));
+
+// Этап 6: окно программы (только этот компьютер, см. проверку выше). Ключ сети окну не отдаётся.
+app.MapGet("/api/local/config", (NodeConfig c) =>
+{
+    var copy = JsonSerializer.Deserialize(JsonSerializer.Serialize(c, RoyJsonContext.Default.NodeConfig), RoyJsonContext.Default.NodeConfig)!;
+    copy.NetworkKey = "";
+    return Results.Json(copy, RoyJsonContext.Default.NodeConfig);
+});
+app.MapGet("/api/local/files/{id}", (string id, string? q, SyncService s) => s.LocalFiles(id, q));
+app.MapGet("/api/local/conflicts", (SyncService s) => Results.Json(s.LocalConflicts(), RoyJsonContext.Default.ListLocalFileItem));
+app.MapGet("/api/local/history/{id}", (string id, string path, SyncService s, CancellationToken ct) =>
+    s.ListHistoryEverywhereAsync(id, path, ct));
+app.MapPost("/api/local/history/{id}/restore", (string id, string path, string v, string? node, SyncService s, CancellationToken ct) =>
     s.RestoreAsync(id, path, v, node, ct));
 
 app.Lifetime.ApplicationStarted.Register(() =>

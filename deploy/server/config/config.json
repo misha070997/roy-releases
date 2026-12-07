@@ -32,6 +32,8 @@
   "discoveryPort": 47801,
   // Устройства Tailscale (внутри контейнера команды tailscale нет — там работает LAN и peers)
   "tailscalePeers": true,
+  // Пересылать запросы между узлами, которые не видят друг друга напрямую
+  "relay": true,
   // Как часто опрашивать узлы, секунды
   "syncIntervalSeconds": 15
 }

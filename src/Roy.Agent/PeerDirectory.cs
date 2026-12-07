@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Http.Features;
 using Roy.Core;
 using Roy.Core.Config;
 using Roy.Core.Discovery;
@@ -22,8 +23,12 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
     private static readonly TimeSpan HintTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan FailedRetry = TimeSpan.FromMinutes(1);
     private const int MaxCandidates = 128;
+    /// <summary>Сколько пересылок допускается в цепочке (A → C → D → B).</summary>
+    public const int MaxHops = 3;
+    public const string HopsHeader = "X-Roy-Hops";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private static readonly HttpClient RelayHttp = new() { Timeout = TimeSpan.FromSeconds(60) };
     private static readonly string Version =
         typeof(PeerDirectory).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
@@ -31,6 +36,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
     private readonly Dictionary<Uri, Candidate> _candidates = new();
     private readonly Dictionary<string, NodeState> _nodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Role, int Priority)> _info = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<NodeReach>> _reach = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Узлы на связи с ролью и приоритетом (этап 4: кто хранит историю).</summary>
     public List<(string Node, string Role, int Priority)> OnlineRoles()
@@ -51,7 +57,19 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
     }
 
     public NodeHello Hello(string nonce) =>
-        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName), cfg.Priority);
+        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName), cfg.Priority, Reach());
+
+    /// <summary>Кого видим мы — соседи по этому списку строят пути через нас (если пересылка включена).</summary>
+    private List<NodeReach> Reach()
+    {
+        if (!cfg.Relay) return [];
+        lock (_lock)
+            return _nodes.Values.Where(n => n.Best is not null).Select(n =>
+            {
+                var i = _info.TryGetValue(n.Name, out var x) ? x : (Role: NodeRoles.Worker, Priority: 0);
+                return new NodeReach(n.Name, n.Ms ?? 1000, n.Hops, i.Role, i.Priority, n.RelayVia);
+            }).ToList();
+    }
 
     public List<PeerNodeStatus> GetStatus()
     {
@@ -61,9 +79,9 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
             {
                 var routes = _candidates.Values.Where(c => string.Equals(c.Node, n.Name, StringComparison.OrdinalIgnoreCase))
                     .Select(c => new PeerRouteStatus(c.Uri.Authority, c.Via, c.Ok, c.LatencyMs, c.Error)).ToList();
-                var best = n.Best is null ? null : _candidates.GetValueOrDefault(n.Best);
-                return new PeerNodeStatus(n.Name, n.Best is not null, n.Best?.Authority, best?.Via, best?.LatencyMs,
-                    n.LastSeen, routes);
+                var best = n.Best is null || n.RelayVia is not null ? null : _candidates.GetValueOrDefault(n.Best);
+                return new PeerNodeStatus(n.Name, n.Best is not null, n.Best?.Authority,
+                    n.RelayVia is null ? best?.Via : "relay", n.Ms, n.LastSeen, routes, n.RelayVia);
             }).ToList();
         }
     }
@@ -80,6 +98,52 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
             try { await Task.Delay(Round, ct); } catch (OperationCanceledException) { break; }
         }
         await lan;
+    }
+
+    // ---------- этап 5: пересылка запросов ----------
+
+    /// <summary>
+    /// /relay/{узел}/api/... — переслать подписанный запрос узлу, которого спрашивающий не видит.
+    /// Подпись проверена на входе; дальше запрос подписывается заново (ключ у всех узлов один).
+    /// Если и мы видим узел только через другой, запрос уйдёт дальше по цепочке.
+    /// </summary>
+    public async Task RelayAsync(HttpContext ctx, string node)
+    {
+        var res = ctx.Response;
+        if (!cfg.Relay) { res.StatusCode = StatusCodes.Status403Forbidden; return; }
+
+        _ = int.TryParse(ctx.Request.Headers[HopsHeader].ToString(), out var hops);
+        if (hops >= MaxHops) { res.StatusCode = StatusCodes.Status508LoopDetected; return; }
+
+        // Хвост берём из исходной строки запроса, чтобы не менять экранирование пути и параметров.
+        var raw = ctx.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
+        var cut = raw.StartsWith("/relay/", StringComparison.Ordinal) ? raw.IndexOf('/', 7) : -1;
+        var rest = cut < 0 ? "" : raw[(cut + 1)..];
+        if (!rest.StartsWith("api/", StringComparison.Ordinal) || rest.Contains("..") ||
+            string.Equals(node, cfg.NodeName, StringComparison.OrdinalIgnoreCase))
+        { res.StatusCode = StatusCodes.Status400BadRequest; return; }
+
+        var target = Online().FirstOrDefault(p => string.Equals(p.Node, node, StringComparison.OrdinalIgnoreCase)).Address;
+        if (target is null) { res.StatusCode = StatusCodes.Status502BadGateway; return; }
+
+        var method = new HttpMethod(ctx.Request.Method);
+        var url = new Uri(target, rest);
+        using var req = new HttpRequestMessage(method, url);
+        req.Headers.Add(RoyAuth.Header, RoyAuth.SignRequest(cfg.NetworkKey, method.Method, url.PathAndQuery));
+        req.Headers.Add(HopsHeader, (hops + 1).ToString());
+        try
+        {
+            using var resp = await RelayHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ctx.RequestAborted);
+            res.StatusCode = (int)resp.StatusCode;
+            if (resp.Content.Headers.ContentType is { } type) res.ContentType = type.ToString();
+            if (resp.Content.Headers.ContentLength is { } len) res.ContentLength = len;
+            await resp.Content.CopyToAsync(res.Body, ctx.RequestAborted);
+        }
+        catch (Exception ex) when (!ctx.RequestAborted.IsCancellationRequested && !res.HasStarted)
+        {
+            log.LogDebug("Пересылка к {Node} не удалась: {Error}", node, ex.Message);
+            res.StatusCode = StatusCodes.Status502BadGateway;
+        }
     }
 
     // ---------- раунд: собрать кандидатов и пропинговать ----------
@@ -141,7 +205,11 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
                 c.Ok = !string.Equals(h.Node, cfg.NodeName, StringComparison.OrdinalIgnoreCase); // свой адрес — не узел
                 c.Self = !c.Ok;
                 c.Node = c.Self ? null : h.Node;
-                if (!c.Self) _info[h.Node] = (h.Role, h.Priority);
+                if (!c.Self)
+                {
+                    _info[h.Node] = (h.Role, h.Priority);
+                    _reach[h.Node] = h.Reach?.Take(MaxCandidates).ToList() ?? [];
+                }
                 if (c.Self) c.NextTry = DateTimeOffset.Now + TimeSpan.FromHours(1);
                 c.LatencyMs = c.LatencyMs is { } old ? (old + ms) / 2 : ms; // сглаживание скачков
                 c.Error = null;
@@ -159,7 +227,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
         }
     }
 
-    /// <summary>Лучший путь у каждого узла — с наименьшей задержкой.</summary>
+    /// <summary>Лучший путь у каждого узла: прямой с наименьшей задержкой, иначе через другой узел (этап 5).</summary>
     private void Rebuild()
     {
         var events = new List<Action>();
@@ -168,6 +236,9 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
             foreach (var c in _candidates.Values.Where(c => c.Node is not null))
                 if (!_nodes.ContainsKey(c.Node!)) _nodes[c.Node!] = new NodeState(c.Node!);
 
+            var old = _nodes.Values.ToDictionary(n => n.Name, n => (n.Best, n.RelayVia), StringComparer.OrdinalIgnoreCase);
+
+            // 1. Прямые пути.
             foreach (var n in _nodes.Values)
             {
                 var best = _candidates.Values
@@ -176,22 +247,64 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
                     .FirstOrDefault();
 
                 // Не прыгаем между путями из-за пары миллисекунд: меняем, если новый заметно быстрее.
-                if (best is not null && n.Best is not null && best.Uri != n.Best &&
+                if (best is not null && n.Best is not null && n.RelayVia is null && best.Uri != n.Best &&
                     _candidates.TryGetValue(n.Best, out var cur) && cur.Ok &&
                     cur.LatencyMs - best.LatencyMs < 5)
                     best = cur;
 
-                var old = n.Best;
                 n.Best = best?.Uri;
+                n.RelayVia = null;
+                n.Ms = best?.LatencyMs;
+                n.Hops = best is null ? 0 : 1;
                 if (best is not null) n.LastSeen = DateTimeOffset.Now;
+            }
 
+            // Ответы пропавших узлов больше не в счёт.
+            foreach (var name in _reach.Keys.ToList())
+                if (!_nodes.TryGetValue(name, out var rn) || rn.Best is null) _reach.Remove(name);
+
+            // 2. Узлы без прямой связи — через соседа, который их видит (цепочка A → C → B).
+            var direct = _nodes.Values.Where(n => n.Best is not null).ToList();
+            var routes = new Dictionary<string, (NodeState R, NodeReach X, int Cost)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in direct)
+            {
+                if (!_reach.TryGetValue(r.Name, out var list)) continue;
+                foreach (var x in list)
+                {
+                    if (string.Equals(x.Node, cfg.NodeName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.Equals(x.Via, cfg.NodeName, StringComparison.OrdinalIgnoreCase)) continue; // путь через нас же
+                    if (x.Hops >= MaxHops || x.Node.Length is 0 or > 64) continue;
+                    if (_nodes.TryGetValue(x.Node, out var xn) && xn.Best is not null) continue; // есть прямая связь
+                    var cost = (r.Ms ?? 1000) + Math.Max(0, x.Ms);
+                    // Держимся прежнего посредника, пока он справляется.
+                    if (old.TryGetValue(x.Node, out var o) && string.Equals(o.RelayVia, r.Name, StringComparison.OrdinalIgnoreCase))
+                        cost -= 5;
+                    if (!routes.TryGetValue(x.Node, out var have) || cost < have.Cost) routes[x.Node] = (r, x, cost);
+                }
+            }
+            foreach (var (name, (r, x, cost)) in routes)
+            {
+                if (!_nodes.TryGetValue(name, out var n)) _nodes[name] = n = new NodeState(name);
+                n.Best = new Uri(r.Best!, $"relay/{Uri.EscapeDataString(name)}/");
+                n.RelayVia = r.Name;
+                n.Ms = Math.Max(0, cost);
+                n.Hops = x.Hops + 1;
+                n.LastSeen = DateTimeOffset.Now;
+                _info[name] = (x.Role, x.Priority);
+            }
+
+            foreach (var n in _nodes.Values)
+            {
+                var (ob, ov) = old.GetValueOrDefault(n.Name);
                 var name = n.Name;
-                if (old is null && best is not null)
-                    events.Add(() => log.LogInformation("Узел {Node} на связи: {Addr} ({Via}, {Ms} мс)", name, best.Uri.Authority, best.Via, best.LatencyMs));
-                else if (old is not null && best is null)
+                var addr = n.RelayVia is null ? n.Best?.Authority : $"через {n.RelayVia}";
+                var ms = n.Ms;
+                if (ob is null && n.Best is not null)
+                    events.Add(() => log.LogInformation("Узел {Node} на связи: {Addr} ({Ms} мс)", name, addr, ms));
+                else if (ob is not null && n.Best is null)
                     events.Add(() => log.LogWarning("Узел {Node} пропал из сети", name));
-                else if (old is not null && best is not null && old != best.Uri)
-                    events.Add(() => log.LogInformation("Узел {Node}: путь сменён на {Addr} ({Via}, {Ms} мс)", name, best.Uri.Authority, best.Via, best.LatencyMs));
+                else if (ob is not null && n.Best is not null && (ob != n.Best || ov != n.RelayVia))
+                    events.Add(() => log.LogInformation("Узел {Node}: путь сменён на {Addr} ({Ms} мс)", name, addr, ms));
             }
         }
         foreach (var e in events) e();
@@ -303,6 +416,9 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
     {
         public string Name { get; } = name;
         public Uri? Best { get; set; }
+        public string? RelayVia { get; set; }
+        public int? Ms { get; set; }
+        public int Hops { get; set; }
         public DateTimeOffset? LastSeen { get; set; }
     }
 }

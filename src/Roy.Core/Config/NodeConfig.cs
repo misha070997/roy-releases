@@ -59,6 +59,9 @@ public sealed class NodeConfig
     /// <summary>Сколько часов ПК держит историю, когда её хранит кто-то другой (архив забирает версии к себе).</summary>
     public int HistoryBufferHours { get; set; } = 24;
 
+    /// <summary>Этап 5: пересылать запросы между узлами, которые не видят друг друга напрямую.</summary>
+    public bool Relay { get; set; } = true;
+
     /// <summary>Маски исключений. По умолчанию пусто.</summary>
     public List<string> Exclude { get; set; } = new();
 }

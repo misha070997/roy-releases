@@ -85,6 +85,9 @@ app.MapGet("/api/status", (NodeConfig c, TailscaleMonitor ts) =>
 app.MapGet("/api/status/sync", (SyncService s) => s.GetStatus());
 app.MapGet("/api/status/peers", (PeerDirectory d) => d.GetStatus());
 
+// Этап 5: пересылка запросов узлу, которого спрашивающий не видит напрямую.
+app.MapMethods("/relay/{node}/{**rest}", ["GET", "POST"], (HttpContext ctx, string node, PeerDirectory d) => d.RelayAsync(ctx, node));
+
 app.MapGet("/api/hello", (string? nonce, PeerDirectory d) =>
     nonce is { Length: >= 16 and <= 64 } ? Results.Json(d.Hello(nonce), RoyJsonContext.Default.NodeHello) : Results.BadRequest());
 

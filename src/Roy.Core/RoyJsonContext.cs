@@ -18,4 +18,6 @@ namespace Roy.Core;
 [JsonSerializable(typeof(List<FolderSyncStatus>))]
 [JsonSerializable(typeof(NodeHello))]
 [JsonSerializable(typeof(List<PeerNodeStatus>))]
+[JsonSerializable(typeof(List<FileVersionInfo>))]
+[JsonSerializable(typeof(HistoryRestoreResult))]
 public partial class RoyJsonContext : JsonSerializerContext;

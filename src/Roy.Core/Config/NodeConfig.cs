@@ -53,6 +53,12 @@ public sealed class NodeConfig
     /// <summary>Пробовать устройства из Tailscale (на них агент слушает тот же port).</summary>
     public bool TailscalePeers { get; set; } = true;
 
+    /// <summary>Сколько дней хранить старую версию без обращения к ней (архив или ПК-хранитель истории).</summary>
+    public int HistoryDays { get; set; } = 30;
+
+    /// <summary>Сколько часов ПК держит историю, когда её хранит кто-то другой (архив забирает версии к себе).</summary>
+    public int HistoryBufferHours { get; set; } = 24;
+
     /// <summary>Маски исключений. По умолчанию пусто.</summary>
     public List<string> Exclude { get; set; } = new();
 }

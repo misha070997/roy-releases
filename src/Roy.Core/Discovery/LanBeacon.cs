@@ -35,7 +35,7 @@ public static class LanBeacon
 }
 
 /// <summary>Ответ /api/hello.</summary>
-public sealed record NodeHello(string Node, string Role, string Version, string Proof);
+public sealed record NodeHello(string Node, string Role, string Version, string Proof, int Priority = 0);
 
 /// <summary>Состояние узла для окна и /api/status/peers.</summary>
 public sealed record PeerNodeStatus(string Node, bool Online, string? Address, string? Via, int? LatencyMs,

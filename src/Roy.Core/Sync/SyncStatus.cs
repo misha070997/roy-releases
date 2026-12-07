@@ -7,6 +7,7 @@ public sealed record FolderSyncStatus(
     int Files,
     DateTimeOffset? LastScan,
     int Conflicts,
+    string History,
     List<PeerSyncStatus> Peers);
 
 public sealed record PeerSyncStatus(

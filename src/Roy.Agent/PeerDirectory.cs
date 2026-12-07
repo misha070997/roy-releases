@@ -30,6 +30,18 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
     private readonly Lock _lock = new();
     private readonly Dictionary<Uri, Candidate> _candidates = new();
     private readonly Dictionary<string, NodeState> _nodes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Role, int Priority)> _info = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Узлы на связи с ролью и приоритетом (этап 4: кто хранит историю).</summary>
+    public List<(string Node, string Role, int Priority)> OnlineRoles()
+    {
+        lock (_lock)
+            return _nodes.Values.Where(n => n.Best is not null).Select(n =>
+            {
+                var i = _info.GetValueOrDefault(n.Name, (NodeRoles.Worker, 0));
+                return (n.Name, i.Role, i.Priority);
+            }).ToList();
+    }
 
     /// <summary>Узлы на связи и лучший адрес каждого.</summary>
     public List<(string Node, Uri Address)> Online()
@@ -39,7 +51,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
     }
 
     public NodeHello Hello(string nonce) =>
-        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName));
+        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName), cfg.Priority);
 
     public List<PeerNodeStatus> GetStatus()
     {
@@ -129,6 +141,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, ILogger<P
                 c.Ok = !string.Equals(h.Node, cfg.NodeName, StringComparison.OrdinalIgnoreCase); // свой адрес — не узел
                 c.Self = !c.Ok;
                 c.Node = c.Self ? null : h.Node;
+                if (!c.Self) _info[h.Node] = (h.Role, h.Priority);
                 if (c.Self) c.NextTry = DateTimeOffset.Now + TimeSpan.FromHours(1);
                 c.LatencyMs = c.LatencyMs is { } old ? (old + ms) / 2 : ms; // сглаживание скачков
                 c.Error = null;

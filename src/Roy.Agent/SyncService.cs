@@ -8,11 +8,11 @@ using Roy.Core.Sync;
 namespace Roy.Agent;
 
 /// <summary>
-/// Синхронизация папок со всеми найденными узлами (этапы 1–3).
+/// Синхронизация папок со всеми найденными узлами (этапы 1–4).
 /// Каждый узел сканирует свою папку и забирает (pull) у других то, что у них новее.
-/// Перед перезаписью или удалением старый файл уходит в &lt;папка&gt;/.roy/versions.
+/// Перед перезаписью или удалением старый файл уходит в историю &lt;папка&gt;/.roy/history (этап 4).
 /// </summary>
-public sealed class SyncService : BackgroundService
+public sealed partial class SyncService : BackgroundService
 {
     public const int BlockSize = 4 * 1024 * 1024;
 
@@ -45,7 +45,11 @@ public sealed class SyncService : BackgroundService
         await Task.Yield();
         while (!ct.IsCancellationRequested)
         {
-            try { await RoundAsync(f, ct); }
+            try
+            {
+                await f.Gate.WaitAsync(ct);
+                try { await RoundAsync(f, ct); } finally { f.Gate.Release(); }
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex) { _log.LogError(ex, "Папка {Id}: ошибка цикла синхронизации", f.Id); }
 
@@ -85,6 +89,8 @@ public sealed class SyncService : BackgroundService
             await PullAsync(f, node, address, ct);
             f.Index.Save();
         }
+
+        await HistoryRoundAsync(f, ct);
     }
 
     // ---------- получение изменений с узла ----------
@@ -158,7 +164,7 @@ public sealed class SyncService : BackgroundService
 
         if (r.Deleted)
         {
-            if (File.Exists(full)) Backup(f, full, r.Path);
+            if (File.Exists(full)) await BackupAsync(f, full, r.Path, local, ct);
             f.Index.Put(r);
             return true;
         }
@@ -181,7 +187,7 @@ public sealed class SyncService : BackgroundService
             File.SetLastWriteTimeUtc(tmp, DateTimeOffset.FromUnixTimeMilliseconds(r.MtimeMs).UtcDateTime);
 
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            if (File.Exists(full)) Backup(f, full, r.Path);
+            if (File.Exists(full)) await BackupAsync(f, full, r.Path, local, ct);
             File.Move(tmp, full);
 
             var fi = new FileInfo(full);
@@ -268,39 +274,46 @@ public sealed class SyncService : BackgroundService
         return true;
     }
 
+    private Task DownloadAsync(FolderRuntime f, Uri baseUri, IndexEntry r, string tmp, CancellationToken ct) =>
+        DownloadBlocksAsync(offset => new Uri(baseUri,
+            $"api/sync/{f.Id}/file?path={Uri.EscapeDataString(r.Path)}&offset={offset}&hash={r.Hash}"), r.Size, r.Hash, tmp, ct);
+
     /// <summary>Скачивает файл блоками по 4 МБ и сверяет SHA-256.</summary>
-    private async Task DownloadAsync(FolderRuntime f, Uri baseUri, IndexEntry r, string tmp, CancellationToken ct)
+    private async Task DownloadBlocksAsync(Func<long, Uri> urlOf, long size, string hash, string tmp, CancellationToken ct)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         await using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
         {
             long offset = 0;
-            while (offset < r.Size)
+            while (offset < size)
             {
-                var url = new Uri(baseUri,
-                    $"api/sync/{f.Id}/file?path={Uri.EscapeDataString(r.Path)}&offset={offset}&hash={r.Hash}");
-                using var req = Request(url);
+                using var req = Request(urlOf(offset));
                 using var resp = await Http.SendAsync(req, ct);
                 resp.EnsureSuccessStatusCode();
                 var block = await resp.Content.ReadAsByteArrayAsync(ct);
                 if (block.Length == 0) throw new InvalidDataException("пустой блок");
-                if (offset + block.Length > r.Size) throw new InvalidDataException("файл длиннее заявленного");
+                if (offset + block.Length > size) throw new InvalidDataException("файл длиннее заявленного");
                 await fs.WriteAsync(block, ct);
                 sha.AppendData(block);
                 offset += block.Length;
             }
         }
-        if (Convert.ToHexStringLower(sha.GetHashAndReset()) != r.Hash)
+        if (Convert.ToHexStringLower(sha.GetHashAndReset()) != hash)
             throw new InvalidDataException("файл изменился во время передачи, повторю позже");
     }
 
-    /// <summary>Старую версию — в .roy/versions/&lt;время&gt;/путь (автоочистка — этап 4).</summary>
-    private static void Backup(FolderRuntime f, string full, string rel)
+    /// <summary>Старую версию — в историю (.roy/history), см. VersionStore.</summary>
+    private async Task BackupAsync(FolderRuntime f, string full, string rel, IndexEntry? known, CancellationToken ct)
     {
-        var dest = Path.Combine(f.Root, PathGuard.MetaDir, "versions",
-            DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"), rel.Replace('/', Path.DirectorySeparatorChar));
-        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        File.Move(full, dest, overwrite: true);
+        // Хеш из индекса годится, только если файл не менялся после сканирования.
+        string? hash = null;
+        if (known is { Deleted: false })
+        {
+            var fi = new FileInfo(full);
+            if (fi.Length == known.Size && new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds() == known.MtimeMs)
+                hash = known.Hash;
+        }
+        await VersionStore.SaveAsync(f.Root, full, rel, hash, ct);
     }
 
     // ---------- отдача файлов другим узлам ----------
@@ -340,17 +353,18 @@ public sealed class SyncService : BackgroundService
 
     public List<FolderSyncStatus> GetStatus() =>
         _folders.Values.Select(f => new FolderSyncStatus(
-            f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan, f.Conflicts,
+            f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan, f.Conflicts, f.HistoryRole,
             f.PeerStates().Select(p =>
                 new PeerSyncStatus(p.Peer, p.State.Ok, p.State.LastSuccess, p.State.LastApplied, p.State.Error)).ToList()))
         .ToList();
 
     // ---------- служебное ----------
 
-    private HttpRequestMessage Request(Uri url)
+    private HttpRequestMessage Request(Uri url, HttpMethod? method = null)
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.Add(RoyAuth.Header, RoyAuth.SignRequest(_cfg.NetworkKey, "GET", url.PathAndQuery));
+        method ??= HttpMethod.Get;
+        var req = new HttpRequestMessage(method, url);
+        req.Headers.Add(RoyAuth.Header, RoyAuth.SignRequest(_cfg.NetworkKey, method.Method, url.PathAndQuery));
         return req;
     }
 
@@ -409,6 +423,10 @@ public sealed class FolderRuntime(string id, string root, FolderIndex index)
     public DateTimeOffset? LastScan { get; set; }
     public bool MissingLogged { get; set; }
     public int Conflicts { get; set; }
+    public SemaphoreSlim Gate { get; } = new(1, 1);
+    public string HistoryRole { get; set; } = "";
+    public DateTimeOffset LastCleanup { get; set; }
+    public DateTimeOffset LastCollect { get; set; }
 
     private readonly Dictionary<string, PeerRuntime> _peers = new();
     public PeerRuntime PeerState(string peer)

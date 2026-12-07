@@ -95,6 +95,14 @@ app.MapGet("/api/sync/{id}/index", (string id, SyncService s) =>
 
 app.MapGet("/api/sync/{id}/file", (HttpContext ctx, string id, SyncService s) => s.ServeBlockAsync(ctx, id));
 
+// Этап 4: история. Список версий на этом узле, на всех узлах, блоки версии, восстановление.
+app.MapGet("/api/history/{id}", (string id, string? path, SyncService s) => s.ListHistory(id, path));
+app.MapGet("/api/history/{id}/all", (string id, string path, SyncService s, CancellationToken ct) =>
+    s.ListHistoryEverywhereAsync(id, path, ct));
+app.MapGet("/api/history/{id}/file", (HttpContext ctx, string id, SyncService s) => s.ServeHistoryBlockAsync(ctx, id));
+app.MapPost("/api/history/{id}/restore", (string id, string path, string v, string? node, SyncService s, CancellationToken ct) =>
+    s.RestoreAsync(id, path, v, node, ct));
+
 app.Lifetime.ApplicationStarted.Register(() =>
 {
     log.LogInformation("Roy запущен: узел {Node}, роль {Role}, порт {Port}, передача {Transport}, учётки {Accounts}",

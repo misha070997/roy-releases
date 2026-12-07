@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media;
 using Roy.Core.Config;
 using Roy.Core.Status;
 using Roy.Core.Sync;
+using FileVersionInfo = Roy.Core.Sync.FileVersionInfo;
 
 namespace Roy.App;
 

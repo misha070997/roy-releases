@@ -8,7 +8,7 @@ using Roy.Core.Sync;
 namespace Roy.Agent;
 
 /// <summary>
-/// Этап 1: синхронизация папок с узлами из списка peers.
+/// Синхронизация папок со всеми найденными узлами (этапы 1–3).
 /// Каждый узел сканирует свою папку и забирает (pull) у других то, что у них новее.
 /// Перед перезаписью или удалением старый файл уходит в &lt;папка&gt;/.roy/versions.
 /// </summary>
@@ -113,7 +113,8 @@ public sealed class SyncService : BackgroundService
                 if (FolderScanner.IsExcluded(rel, _cfg.Exclude)) continue;
 
                 var local = f.Index.Get(rel);
-                if (local is not null && !IndexEntry.IsNewer(r, local)) continue;
+                var order = local is null ? VvOrder.Newer : VersionVector.Compare(r, local);
+                if (order is VvOrder.Equal or VvOrder.Older) continue;
                 if (local is null && r.Deleted)
                 {
                     f.Index.Put(r); // запоминаем удаление, файла у нас и не было
@@ -122,7 +123,11 @@ public sealed class SyncService : BackgroundService
 
                 try
                 {
-                    if (await ApplyAsync(f, baseUri, r, local, ct)) applied++;
+                    if (order == VvOrder.Concurrent)
+                    {
+                        if (await ResolveConflictAsync(f, peer, baseUri, r, local!, ct)) applied++;
+                    }
+                    else if (await ApplyAsync(f, baseUri, r, local, ct)) applied++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or HttpRequestException)
                 {
@@ -190,6 +195,77 @@ public sealed class SyncService : BackgroundService
         {
             if (File.Exists(tmp)) File.Delete(tmp);
         }
+    }
+
+    /// <summary>
+    /// Файл изменён параллельно на двух узлах. Победитель выбирается одинаково на всех узлах,
+    /// проигравшая версия сохраняется рядом копией «имя (конфликт узел хеш).ext» — так её увидят все.
+    /// </summary>
+    private async Task<bool> ResolveConflictAsync(FolderRuntime f, string peer, Uri baseUri,
+        IndexEntry r, IndexEntry local, CancellationToken ct)
+    {
+        var merged = VersionVector.Merge(VersionVector.Of(r), VersionVector.Of(local));
+        var full = PathGuard.ToFull(f.Root, r.Path);
+        if (PathGuard.HasReparsePoint(f.Root, full))
+            throw new UnauthorizedAccessException("в пути есть символическая ссылка");
+
+        // Одинаковый итог (оба удалили или правки совпали) — просто объединяем историю.
+        if (r.Deleted == local.Deleted && (r.Deleted || r.Hash == local.Hash))
+        {
+            var same = local.Clone();
+            same.Vv = merged;
+            if (IndexEntry.IsNewer(r, local)) { same.Version = r.Version; same.Origin = r.Origin; }
+            f.Index.Put(same);
+            return false;
+        }
+
+        var remoteWins = VersionVector.Wins(r, local);
+        var loser = remoteWins ? local : r;
+        string? copy = loser.Deleted ? null : VersionVector.ConflictPath(loser);
+
+        if (remoteWins)
+        {
+            if (copy is not null && File.Exists(full))
+            {
+                var copyFull = PathGuard.ToFull(f.Root, copy);
+                if (!File.Exists(copyFull)) File.Move(full, copyFull);
+            }
+            var win = r.Clone();
+            win.Vv = merged;
+            await ApplyAsync(f, baseUri, win, null, ct);
+        }
+        else
+        {
+            if (copy is not null)
+            {
+                var copyFull = PathGuard.ToFull(f.Root, copy);
+                if (!File.Exists(copyFull))
+                {
+                    var tmpDir = Path.Combine(f.Root, PathGuard.MetaDir, "tmp");
+                    Directory.CreateDirectory(tmpDir);
+                    var tmp = Path.Combine(tmpDir, Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        await DownloadAsync(f, baseUri, r, tmp, ct);
+                        File.SetLastWriteTimeUtc(tmp, DateTimeOffset.FromUnixTimeMilliseconds(r.MtimeMs).UtcDateTime);
+                        File.Move(tmp, copyFull);
+                    }
+                    finally
+                    {
+                        if (File.Exists(tmp)) File.Delete(tmp);
+                    }
+                }
+            }
+            var keep = local.Clone();
+            keep.Vv = merged;
+            f.Index.Put(keep);
+        }
+
+        f.Conflicts++;
+        _log.LogWarning("Папка {Id}: конфликт {Path} (изменён здесь и на {Peer}). Оставлена версия {Winner}{Copy}",
+            f.Id, r.Path, peer, remoteWins ? r.Origin : local.Origin,
+            copy is null ? "" : $", вторая сохранена как «{copy}»");
+        return true;
     }
 
     /// <summary>Скачивает файл блоками по 4 МБ и сверяет SHA-256.</summary>
@@ -264,7 +340,7 @@ public sealed class SyncService : BackgroundService
 
     public List<FolderSyncStatus> GetStatus() =>
         _folders.Values.Select(f => new FolderSyncStatus(
-            f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan,
+            f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan, f.Conflicts,
             f.PeerStates().Select(p =>
                 new PeerSyncStatus(p.Peer, p.State.Ok, p.State.LastSuccess, p.State.LastApplied, p.State.Error)).ToList()))
         .ToList();
@@ -332,6 +408,7 @@ public sealed class FolderRuntime(string id, string root, FolderIndex index)
     public FileSystemWatcher? Watcher { get; set; }
     public DateTimeOffset? LastScan { get; set; }
     public bool MissingLogged { get; set; }
+    public int Conflicts { get; set; }
 
     private readonly Dictionary<string, PeerRuntime> _peers = new();
     public PeerRuntime PeerState(string peer)

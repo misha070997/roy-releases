@@ -18,7 +18,15 @@ public sealed class IndexEntry
     /// <summary>Узел, на котором сделано изменение.</summary>
     public string Origin { get; set; } = "";
 
-    public IndexEntry Clone() => (IndexEntry)MemberwiseClone();
+    /// <summary>Векторные часы: узел → номер его правки (этап 3). Пусто у записей старого формата.</summary>
+    public Dictionary<string, long> Vv { get; set; } = new();
+
+    public IndexEntry Clone()
+    {
+        var c = (IndexEntry)MemberwiseClone();
+        c.Vv = new Dictionary<string, long>(Vv);
+        return c;
+    }
 
     /// <summary>a новее b? При равной версии побеждает узел с «большим» именем — одинаково на всех узлах.</summary>
     public static bool IsNewer(IndexEntry a, IndexEntry b) =>

@@ -55,10 +55,12 @@ public static class FolderScanner
                 continue;
             }
 
+            var ver = index.NextVersion();
             index.Put(new IndexEntry
             {
                 Path = rel, Size = size, MtimeMs = mtime, Hash = hash,
-                Version = index.NextVersion(), Origin = nodeName,
+                Version = ver, Origin = nodeName,
+                Vv = Bump(cur, nodeName, ver),
             });
             changes++;
         }
@@ -77,12 +79,22 @@ public static class FolderScanner
             e.Deleted = true;
             e.Hash = "";
             e.Size = 0;
-            e.Version = index.NextVersion();
+            var dv = index.NextVersion();
+            e.Vv = Bump(e, nodeName, dv);
+            e.Version = dv;
             e.Origin = nodeName;
             index.Put(e);
             changes++;
         }
         return changes;
+    }
+
+    /// <summary>Вектор новой локальной правки: всё, что видела прежняя версия, плюс наш номер.</summary>
+    private static Dictionary<string, long> Bump(IndexEntry? prev, string node, long ver)
+    {
+        var vv = prev is null ? new Dictionary<string, long>() : VersionVector.Of(prev);
+        vv[node] = ver;
+        return vv;
     }
 
     public static bool IsExcluded(string rel, IReadOnlyList<string> exclude)

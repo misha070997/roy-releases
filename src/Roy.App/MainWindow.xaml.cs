@@ -246,6 +246,10 @@ public sealed partial class MainWindow : Window
                         "buffer" => "отдаёт версии архиву",
                         _ => "—",
                     })));
+                if (st.Warning is { Length: > 0 } w) card.Children.Add(Note("⚠ " + w));
+                if (st.Busy is { Count: > 0 } busy)
+                    card.Children.Add(Note($"Ждут, пока программа их отпустит ({busy.Count}): " +
+                        string.Join(", ", busy.Take(5)) + (busy.Count > 5 ? " …" : "")));
             }
             else
             {

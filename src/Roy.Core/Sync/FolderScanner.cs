@@ -8,7 +8,7 @@ namespace Roy.Core.Sync;
 public static class FolderScanner
 {
     public static async Task<int> ScanAsync(string root, FolderIndex index, string nodeName,
-        IReadOnlyList<string> exclude, ILogger log, CancellationToken ct)
+        IReadOnlyList<string> exclude, ILogger log, CancellationToken ct, ScanStats? stats = null)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var changes = 0;
@@ -44,6 +44,7 @@ public static class FolderScanner
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 log.LogDebug("Пропуск {Path}: {Error}", rel, ex.Message);
+                stats?.Busy.Add(rel);
                 continue;
             }
 
@@ -66,6 +67,7 @@ public static class FolderScanner
         }
 
         var live = index.LiveEntries();
+        if (stats is not null) stats.LiveBefore = live.Count;
         if (seen.Count == 0 && live.Count > 0)
         {
             // Папка внезапно пуста (диск отключён?) — не рассылаем массовое удаление.
@@ -85,6 +87,7 @@ public static class FolderScanner
             e.Origin = nodeName;
             index.Put(e);
             changes++;
+            if (stats is not null) stats.Deleted++;
         }
         return changes;
     }
@@ -120,4 +123,15 @@ public static class FolderScanner
         var hash = await SHA256.HashDataAsync(fs, ct);
         return Convert.ToHexStringLower(hash);
     }
+}
+
+/// <summary>Подробности сканирования: занятые файлы и число удалений (этап 8).</summary>
+public sealed class ScanStats
+{
+    public List<string> Busy { get; } = [];
+    public int Deleted { get; set; }
+    public int LiveBefore { get; set; }
+
+    /// <summary>Пропало сразу много файлов: не меньше 20 и больше половины папки.</summary>
+    public static bool IsMass(int deleted, int liveBefore) => deleted >= 20 && deleted * 2 > liveBefore;
 }

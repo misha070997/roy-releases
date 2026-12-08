@@ -8,7 +8,9 @@ public sealed record FolderSyncStatus(
     DateTimeOffset? LastScan,
     int Conflicts,
     string History,
-    List<PeerSyncStatus> Peers);
+    List<PeerSyncStatus> Peers,
+    List<string>? Busy = null,
+    string? Warning = null);
 
 public sealed record PeerSyncStatus(
     string Peer,

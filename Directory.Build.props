@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.0.8</Version>
+    <Version>0.0.9</Version>
     <Company>Roy</Company>
     <Product>Roy</Product>
   </PropertyGroup>

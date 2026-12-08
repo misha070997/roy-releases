@@ -79,7 +79,12 @@ public sealed partial class SyncService : BackgroundService
         EnsureWatcher(f);
         EnsureMetaDir(f);
 
-        var changes = await FolderScanner.ScanAsync(f.Root, f.Index, _cfg.NodeName, _cfg.Exclude, _log, ct);
+        var stats = new ScanStats();
+        var changes = await FolderScanner.ScanAsync(f.Root, f.Index, _cfg.NodeName, _cfg.Exclude, _log, ct, stats);
+        f.Busy = stats.Busy;
+        if (ScanStats.IsMass(stats.Deleted, stats.LiveBefore))
+            Warn(f, $"здесь разом пропало файлов: {stats.Deleted} из {stats.LiveBefore}. Удаление разослано на все устройства; если это ошибка — файлы можно вернуть из истории");
+        CleanupParts(f);
         f.LastScan = DateTimeOffset.Now;
         if (changes > 0) _log.LogInformation("Папка {Id}: локальных изменений {Count}", f.Id, changes);
         f.Index.Save();
@@ -108,6 +113,8 @@ public sealed partial class SyncService : BackgroundService
             f.Index.Observe(remote.Clock);
 
             var applied = 0;
+            var deleted = 0;
+            var liveBefore = f.Index.LiveCount;
             foreach (var r in remote.Entries)
             {
                 ct.ThrowIfCancellationRequested();
@@ -133,7 +140,11 @@ public sealed partial class SyncService : BackgroundService
                     {
                         if (await ResolveConflictAsync(f, peer, baseUri, r, local!, ct)) applied++;
                     }
-                    else if (await ApplyAsync(f, baseUri, r, local, ct)) applied++;
+                    else if (await ApplyAsync(f, baseUri, r, local, ct))
+                    {
+                        applied++;
+                        if (r.Deleted) deleted++;
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or HttpRequestException)
                 {
@@ -141,6 +152,8 @@ public sealed partial class SyncService : BackgroundService
                 }
             }
 
+            if (ScanStats.IsMass(deleted, liveBefore))
+                Warn(f, $"с устройства {peer} пришло удаление файлов: {deleted} из {liveBefore}. Если это ошибка — файлы можно вернуть из истории");
             if (applied > 0) _log.LogInformation("Папка {Id}: от {Peer} получено изменений {Count}", f.Id, peer, applied);
             if (!st.Ok) _log.LogInformation("Узел {Peer}: связь есть", peer);
             st.Ok = true;
@@ -180,26 +193,32 @@ public sealed partial class SyncService : BackgroundService
 
         var tmpDir = Path.Combine(f.Root, PathGuard.MetaDir, "tmp");
         Directory.CreateDirectory(tmpDir);
-        var tmp = Path.Combine(tmpDir, Guid.NewGuid().ToString("N"));
+        // Имя недокачанного файла зависит от пути и содержимого — после обрыва связи продолжим с того же места.
+        var tmp = Path.Combine(tmpDir, PartName(r));
+        var done = false;
         try
         {
+            EnsureSpace(f, r.Size - (File.Exists(tmp) ? new FileInfo(tmp).Length : 0));
             await DownloadAsync(f, baseUri, r, tmp, ct);
-            File.SetLastWriteTimeUtc(tmp, DateTimeOffset.FromUnixTimeMilliseconds(r.MtimeMs).UtcDateTime);
 
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             if (File.Exists(full)) await BackupAsync(f, full, r.Path, local, ct);
             File.Move(tmp, full);
+            File.SetLastWriteTimeUtc(full, DateTimeOffset.FromUnixTimeMilliseconds(r.MtimeMs).UtcDateTime);
 
             var fi = new FileInfo(full);
             var e = r.Clone();
             e.Size = fi.Length;
             e.MtimeMs = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds();
             f.Index.Put(e);
+            done = true;
             return true;
         }
+        catch (InvalidDataException) { done = true; throw; }
         finally
         {
-            if (File.Exists(tmp)) File.Delete(tmp);
+            // Обрыв связи или занятый файл — часть оставляем для докачки; испорченную — удаляем.
+            if (done && File.Exists(tmp)) File.Delete(tmp);
         }
     }
 
@@ -282,9 +301,18 @@ public sealed partial class SyncService : BackgroundService
     private async Task DownloadBlocksAsync(Func<long, Uri> urlOf, long size, string hash, string tmp, CancellationToken ct)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        await using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
+        await using (var fs = new FileStream(tmp, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1 << 16, useAsync: true))
         {
+            // Докачка: уже скачанное начало учитываем в хеше и продолжаем с конца.
+            if (fs.Length > size) fs.SetLength(0);
             long offset = 0;
+            var buf = new byte[1 << 20];
+            int n;
+            while ((n = await fs.ReadAsync(buf, ct)) > 0)
+            {
+                sha.AppendData(buf, 0, n);
+                offset += n;
+            }
             while (offset < size)
             {
                 using var req = Request(urlOf(offset));
@@ -355,7 +383,8 @@ public sealed partial class SyncService : BackgroundService
         _folders.Values.Select(f => new FolderSyncStatus(
             f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan, f.Conflicts, f.HistoryRole,
             f.PeerStates().Select(p =>
-                new PeerSyncStatus(p.Peer, p.State.Ok, p.State.LastSuccess, p.State.LastApplied, p.State.Error)).ToList()))
+                new PeerSyncStatus(p.Peer, p.State.Ok, p.State.LastSuccess, p.State.LastApplied, p.State.Error)).ToList(),
+            f.Busy, f.Warning))
         .ToList();
 
     // ---------- служебное ----------
@@ -402,6 +431,52 @@ public sealed partial class SyncService : BackgroundService
         }
     }
 
+    // ---------- надёжность (этап 8) ----------
+
+    private const long DiskReserve = 512L * 1024 * 1024;
+
+    private void Warn(FolderRuntime f, string text)
+    {
+        f.Warning = $"{DateTimeOffset.Now:dd.MM HH:mm} — {text}";
+        _log.LogWarning("Папка {Id}: {Warning}", f.Id, text);
+    }
+
+    private static string PartName(IndexEntry r)
+    {
+        var p = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(r.Path)));
+        return $"{p[..16]}-{r.Hash[..Math.Min(16, r.Hash.Length)]}.part";
+    }
+
+    /// <summary>Не начинаем скачивание, если после него на диске останется меньше 512 МБ.</summary>
+    private void EnsureSpace(FolderRuntime f, long need)
+    {
+        long free;
+        try { free = new DriveInfo(Path.GetFullPath(f.Root)).AvailableFreeSpace; }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { return; }
+        if (free - Math.Max(need, 0) >= DiskReserve) return;
+        var text = $"мало места на диске: свободно {free / 1048576} МБ, нужно {need / 1048576} МБ и ещё запас 512 МБ. Новые файлы не скачиваются";
+        if (f.Warning?.Contains("мало места") != true) Warn(f, text);
+        throw new IOException(text);
+    }
+
+    /// <summary>Недокачанные части старше недели удаляем (раз в час).</summary>
+    private void CleanupParts(FolderRuntime f)
+    {
+        if (DateTimeOffset.Now - f.LastPartsCleanup < TimeSpan.FromHours(1)) return;
+        f.LastPartsCleanup = DateTimeOffset.Now;
+        if (f.Warning?.Contains("мало места") == true) f.Warning = null;
+        var dir = Path.Combine(f.Root, PathGuard.MetaDir, "tmp");
+        if (!Directory.Exists(dir)) return;
+        foreach (var file in Directory.EnumerateFiles(dir))
+        {
+            try
+            {
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > TimeSpan.FromDays(7)) File.Delete(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     private static void EnsureMetaDir(FolderRuntime f)
     {
         var meta = new DirectoryInfo(Path.Combine(f.Root, PathGuard.MetaDir));
@@ -427,6 +502,9 @@ public sealed class FolderRuntime(string id, string root, FolderIndex index)
     public string HistoryRole { get; set; } = "";
     public DateTimeOffset LastCleanup { get; set; }
     public DateTimeOffset LastCollect { get; set; }
+    public List<string> Busy { get; set; } = [];
+    public string? Warning { get; set; }
+    public DateTimeOffset LastPartsCleanup { get; set; }
 
     private readonly Dictionary<string, PeerRuntime> _peers = new();
     public PeerRuntime PeerState(string peer)

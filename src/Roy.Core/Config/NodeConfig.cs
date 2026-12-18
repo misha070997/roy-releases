@@ -65,6 +65,9 @@ public sealed class NodeConfig
     /// <summary>Этап 7: открытый ключ подписи обновлений (base64). Пусто — обновления по сети не принимаются.</summary>
     public string UpdateKey { get; set; } = "";
 
+    /// <summary>Учётка Windows, под которой можно войти на этот ПК по SSH с других устройств Roy. Пусто — SSH выключен.</summary>
+    public string SshUser { get; set; } = "";
+
     /// <summary>Маски исключений. По умолчанию пусто.</summary>
     public List<string> Exclude { get; set; } = new();
 }

@@ -179,7 +179,31 @@ public sealed partial class MainWindow : Window
             else
                 detail = (p.Via is null ? "напрямую" : $"напрямую ({p.Via})") + (p.LatencyMs is { } ms2 ? $" · {ms2} мс" : "");
             if (p.Version is { } ver) detail += $" · v{ver}";
-            Page.Children.Add(Row(p.Online ? "●" : "○", p.Node, detail, p.Online ? 1 : 0.6));
+            Button? sshBtn = null;
+            if (p.Online && p.SshUser is { } sshUser)
+            {
+                sshBtn = new Button { Content = "SSH" };
+                ToolTipService.SetToolTip(sshBtn, $"Открыть терминал на {p.Node} (вход под «{sshUser}»)");
+                var peer = p;
+                sshBtn.Click += async (_, _) => await ConnectSshAsync(peer, sshUser);
+            }
+            Page.Children.Add(Row(p.Online ? "●" : "○", p.Node, detail, p.Online ? 1 : 0.6, sshBtn));
+        }
+
+        var sshTargets = peers.Where(p => p.Online && p.SshUser is not null).ToList();
+        if (sshTargets.Count > 0)
+        {
+            var pick = new ComboBox
+            {
+                Header = "Подключиться по SSH", MinWidth = 240, PlaceholderText = "выберите устройство",
+                ItemsSource = sshTargets.Select(p => p.Node).ToList(),
+            };
+            var go = new Button { Content = "Подключиться", VerticalAlignment = VerticalAlignment.Bottom };
+            go.Click += async (_, _) =>
+            {
+                if (pick.SelectedIndex >= 0) await ConnectSshAsync(sshTargets[pick.SelectedIndex], sshTargets[pick.SelectedIndex].SshUser!);
+            };
+            Page.Children.Add(Buttons(pick, go));
         }
         if (peers.Count == 0)
             Page.Children.Add(Note("Других устройств пока не видно. Чтобы добавить компьютер: поставьте на него Roy, " +
@@ -190,6 +214,17 @@ public sealed partial class MainWindow : Window
         var enter = new Button { Content = "Ввести код" };
         enter.Click += async (_, _) => await EnterCodeAsync();
         Page.Children.Add(new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0), Children = { Buttons(invite, enter) } });
+    }
+
+    private async Task ConnectSshAsync(PeerNodeStatus p, string user)
+    {
+        // Сервер SSH пускает только из Tailscale: берём адрес Tailscale, иначе имя устройства (MagicDNS)
+        var ts = p.Routes.FirstOrDefault(r => r.Via == "tailscale")?.Address;
+        var host = ts is null ? p.Node.ToLowerInvariant() : ts[..ts.LastIndexOf(':')];
+        string? error;
+        try { error = await SshSetup.ConnectAsync(_agent, user, host); }
+        catch (Exception ex) { error = ex.Message; }
+        if (error is not null) await MessageAsync("SSH", error);
     }
 
     // ---------- Подключение по коду ----------
@@ -510,6 +545,17 @@ public sealed partial class MainWindow : Window
         role.SelectedIndex = c.NodeRole == NodeRoles.Archive ? 1 : 0;
         role.SelectionChanged += (_, _) => { c.NodeRole = role.SelectedIndex == 1 ? NodeRoles.Archive : NodeRoles.Worker; MarkDirty(); };
         Page.Children.Add(role);
+
+        var me = Environment.UserName;
+        var ssh = new ToggleSwitch
+        {
+            Header = "Разрешить управлять этим ПК по SSH с других устройств Roy",
+            IsOn = c.SshUser.Length > 0, OnContent = $"Да, вход под «{(c.SshUser.Length > 0 ? c.SshUser : me)}»", OffContent = "Нет",
+        };
+        ssh.Toggled += (_, _) => { c.SshUser = ssh.IsOn ? me : ""; MarkDirty(); };
+        Page.Children.Add(ssh);
+        Page.Children.Add(Note("Включает OpenSSH Server Windows и пускает только из сети Tailscale и только с ключом вашей сети Roy " +
+                               "(пароль не нужен). Первое включение ставит компонент Windows — это может занять несколько минут."));
 
         Page.Children.Add(Number("Приоритет хранения истории (если архивов нет на связи; больше — важнее)", c.Priority, 0, 100,
             v => c.Priority = v));

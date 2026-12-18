@@ -39,6 +39,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
     private readonly Dictionary<string, List<NodeReach>> _reach = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Version, string? Fleet)> _meta = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Uri, DateTimeOffset> _foreign = new();
+    private readonly Dictionary<string, string?> _ssh = new(StringComparer.OrdinalIgnoreCase);
     private List<Uri> _tailnet = [];
 
     /// <summary>
@@ -86,7 +87,8 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
     }
 
     public NodeHello Hello(string nonce) =>
-        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName), cfg.Priority, Reach(), fleet.Current?.Stamp);
+        new(cfg.NodeName, cfg.NodeRole, Version, RoyAuth.HelloProof(cfg.NetworkKey, nonce, cfg.NodeName), cfg.Priority, Reach(), fleet.Current?.Stamp,
+            string.IsNullOrWhiteSpace(cfg.SshUser) ? null : cfg.SshUser);
 
     /// <summary>Кого видим мы — соседи по этому списку строят пути через нас (если пересылка включена).</summary>
     private List<NodeReach> Reach()
@@ -111,7 +113,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
                 var best = n.Best is null || n.RelayVia is not null ? null : _candidates.GetValueOrDefault(n.Best);
                 return new PeerNodeStatus(n.Name, n.Best is not null, n.Best?.Authority,
                     n.RelayVia is null ? best?.Via : "relay", n.Ms, n.LastSeen, routes, n.RelayVia,
-                    _meta.TryGetValue(n.Name, out var m) ? m.Version : null);
+                    _meta.TryGetValue(n.Name, out var m) ? m.Version : null, _ssh.GetValueOrDefault(n.Name));
             }).ToList();
         }
     }
@@ -245,6 +247,7 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
                     _info[h.Node] = (h.Role, h.Priority);
                     _reach[h.Node] = h.Reach?.Take(MaxCandidates).ToList() ?? [];
                     _meta[h.Node] = (h.Version, h.Fleet);
+                    _ssh[h.Node] = h.Ssh is { Length: > 0 and <= 64 } s ? s : null;
                 }
                 if (c.Self) c.NextTry = DateTimeOffset.Now + TimeSpan.FromHours(1);
                 c.LatencyMs = c.LatencyMs is { } old ? (old + ms) / 2 : ms; // сглаживание скачков

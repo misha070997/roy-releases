@@ -172,6 +172,13 @@ app.MapGet("/api/local/fleet", (FleetState f) =>
 app.MapPost("/api/local/update", (HttpContext ctx, string v, string sha, long size, string sig, string targets, UpdateService u) =>
     u.PublishAsync(ctx, v, sha, size, sig, targets));
 
+// SSH: открытый ключ сети (окно сверяет с файлом ключа у пользователя). Закрытый ключ окну не отдаётся.
+app.MapGet("/api/local/ssh", (NodeConfig c) =>
+{
+    using var k = SshKeys.FromNetworkKey(c.NetworkKey);
+    return Results.Text(SshKeys.PublicLine(k));
+});
+
 // Подключение устройств по коду
 app.MapPost("/api/pair/join", (PairJoinRequest req, PairService p) => p.Join(req));
 app.MapPost("/api/local/pair/start", (PairService p) => Results.Json(p.Start(), RoyJsonContext.Default.PairResult));

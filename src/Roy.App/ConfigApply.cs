@@ -27,6 +27,8 @@ public static class ConfigApply
         var i = Array.IndexOf(args, ApplyArg);
         if (i >= 0 && i + 1 < args.Length) return Apply(args[i + 1]);
         if (args.Contains(CopyKeyArg)) return CopyKey();
+        var s = Array.IndexOf(args, SshSetup.KeyArg);
+        if (s >= 0 && s + 2 < args.Length) return SshSetup.WriteUserKey(args[s + 1], args[s + 2]);
         return null;
     }
 
@@ -116,6 +118,13 @@ public static class ConfigApply
                 FleetStore.Sign(next, cur.NetworkKey);
                 FleetStore.Save(stateDir, next);
             }
+
+            // SSH на этот ПК (не общая настройка: у каждого устройства своя)
+            var sshBefore = cur.SshUser;
+            var sshAfter = (e.SshUser ?? "").Trim();
+            if (sshAfter.Length > 0 && (sshAfter != sshBefore || keyChanged)) SshSetup.Enable(sshAfter, cur.NetworkKey);
+            else if (sshAfter.Length == 0 && sshBefore.Length > 0) SshSetup.Disable(sshBefore);
+            cur.SshUser = sshAfter;
 
             ConfigLoader.Save(path, cur);
             GrantFolders(cur);

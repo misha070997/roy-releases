@@ -49,6 +49,15 @@ public sealed class AgentClient(int port)
         return await resp.Content.ReadFromJsonAsync(RoyJsonContext.Default.ListUpdateResult, cts.Token) ?? [];
     }
 
+    public async Task<string> SshPublicKeyAsync()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, Base + "api/local/ssh");
+        req.Headers.Add("X-Roy-Local", "1");
+        using var resp = await Http.SendAsync(req);
+        resp.EnsureSuccessStatusCode();
+        return (await resp.Content.ReadAsStringAsync()).Trim();
+    }
+
     // ---------- подключение устройств по коду ----------
 
     private async Task<PairResult> PostPairAsync(string path)

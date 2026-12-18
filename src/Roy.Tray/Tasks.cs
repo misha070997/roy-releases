@@ -5,7 +5,7 @@ using static Roy.Tray.Native;
 namespace Roy.Tray;
 
 /// <summary>Выполнение задач веб-окна (см. TrayTaskKinds). Возвращает текст результата; ошибка — исключение.</summary>
-internal static unsafe class Tasks
+internal static class Tasks
 {
     public static async Task<string> RunAsync(TrayTask t, AgentClient agent)
     {
@@ -108,7 +108,7 @@ internal static unsafe class Tasks
         return tcs.Task;
     }
 
-    private static string? PickFolder()
+    private static unsafe string? PickFolder()
     {
         const uint BIF_RETURNONLYFSDIRS = 0x1, BIF_NEWDIALOGSTYLE = 0x40, BIF_EDITBOX = 0x10;
         var buf = stackalloc char[1024];
@@ -130,7 +130,7 @@ internal static unsafe class Tasks
         }
     }
 
-    private static string? PickZip()
+    private static unsafe string? PickZip()
     {
         var file = stackalloc char[1024];
         file[0] = '\0';

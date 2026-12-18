@@ -12,7 +12,7 @@ namespace Roy.Tray;
 /// (режим приложения, без адресной строки). Значок забирает у службы задачи, которые странице недоступны:
 /// выбор папки, SSH, права администратора, открытие папок и сайтов.
 /// </summary>
-internal static unsafe class Program
+internal static class Program
 {
     private const uint WM_TRAY = WM_APP + 1, WM_STATE = WM_APP + 2, WM_OPEN = WM_APP + 3;
     private const int CmdOpen = 1, CmdTools = 2, CmdExit = 3;
@@ -90,7 +90,7 @@ internal static unsafe class Program
 
     // ---------- значок ----------
 
-    private static void CreateTrayWindow()
+    private static unsafe void CreateTrayWindow()
     {
         var cls = "RoyTrayWindow";
         fixed (char* name = cls)
@@ -105,7 +105,7 @@ internal static unsafe class Program
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
     }
 
-    private static NOTIFYICONDATA Data()
+    private static unsafe NOTIFYICONDATA Data()
     {
         var d = new NOTIFYICONDATA
         {

@@ -17,9 +17,24 @@ public static class ConfigLoader
         var env = Environment.GetEnvironmentVariable("ROY_CONFIG");
         if (!string.IsNullOrWhiteSpace(env)) return env;
 
+        if (PortableRoot() is { } root) return Path.Combine(root, "data", "config.json");
+
         return OperatingSystem.IsWindows()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Roy", "config.json")
             : "/config/config.json";
+    }
+
+    /// <summary>
+    /// Переносная версия: рядом с exe или уровнем выше лежит файл portable.txt.
+    /// Тогда все данные — в папке data рядом с ним, без службы и прав администратора.
+    /// </summary>
+    public static string? PortableRoot()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var dir = Path.GetDirectoryName(Environment.ProcessPath ?? AppContext.BaseDirectory);
+        for (var i = 0; i < 2 && dir is not null; i++, dir = Path.GetDirectoryName(dir))
+            if (File.Exists(Path.Combine(dir, "portable.txt"))) return dir;
+        return null;
     }
 
     /// <summary>Читает конфиг; если его нет — создаёт с новым ключом сети.</summary>

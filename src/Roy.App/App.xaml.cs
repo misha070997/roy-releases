@@ -23,6 +23,7 @@ public partial class App : Application
             return;
         }
 
+        Portable.StartAgent(); // переносная версия: агент без службы
         _window = new MainWindow();
 
         // Соглашение при первом запуске: без согласия приложение закрывается
@@ -33,6 +34,7 @@ public partial class App : Application
             if (!await Consent.AskAsync(root))
             {
                 _exiting = true;
+                Portable.StopAgent();
                 _window.Close();
                 Exit();
                 return;
@@ -84,6 +86,7 @@ public partial class App : Application
     private void ExitApp()
     {
         _exiting = true;
+        Portable.StopAgent();
         _tray?.Dispose();
         _window?.Close();
         Exit();

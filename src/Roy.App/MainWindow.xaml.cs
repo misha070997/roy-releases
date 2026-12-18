@@ -120,7 +120,7 @@ public sealed partial class MainWindow : Window
         Page.Children.Clear();
         if (_status is null)
         {
-            Page.Children.Add(Note("Нет связи со службой Roy на этом компьютере. Проверьте, что служба запущена, и нажмите «Обновить»."));
+            Page.Children.Add(Note(Portable.On ? "Агент Roy запускается… Подождите несколько секунд и нажмите «Обновить». Если не помогло — проверьте, что в папке есть agent\\Roy.Agent.exe и что установленная служба Roy не занимает тот же порт." : "Нет связи со службой Roy на этом компьютере. Проверьте, что служба запущена, и нажмите «Обновить»."));
             return;
         }
         try
@@ -609,7 +609,7 @@ public sealed partial class MainWindow : Window
         var copy = new Button { Content = "Скопировать ключ сети" };
         copy.Click += async (_, _) =>
         {
-            var code = await ConfigApply.RunElevatedAsync(ConfigApply.CopyKeyArg);
+            var code = await ConfigApply.RunElevatedAsync(ConfigApply.CopyKeyArg, !Portable.On);
             await MessageAsync("Ключ сети", code == 0
                 ? "Ключ скопирован в буфер обмена. Не пересылайте его в открытых чатах."
                 : "Не удалось скопировать (нужны права администратора).");
@@ -743,7 +743,7 @@ public sealed partial class MainWindow : Window
     {
         var save = new Button { Content = "Сохранить", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         var cancel = new Button { Content = "Отменить изменения" };
-        var note = Note("Сохранение попросит права администратора и перезапустит службу Roy.");
+        var note = Note(Portable.On ? "Переносная версия: настройки сохраняются в папке data рядом с программой." : "Сохранение попросит права администратора и перезапустит службу Roy.");
         save.Click += async (_, _) =>
         {
             if (_cfg is null) return;
@@ -753,7 +753,7 @@ public sealed partial class MainWindow : Window
             if (error is not null) { await MessageAsync("Не сохранено", error); return; }
             _dirty = false;
             _cfg.NetworkKey = "";
-            await MessageAsync("Сохранено", "Настройки сохранены, служба перезапущена.");
+            await MessageAsync("Сохранено", Portable.On ? "Настройки сохранены, агент перезапущен." : "Настройки сохранены, служба перезапущена.");
             await RefreshAsync();
         };
         cancel.Click += async (_, _) => { _dirty = false; await RefreshAsync(); };

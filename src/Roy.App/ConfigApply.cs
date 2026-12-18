@@ -33,9 +33,9 @@ public static class ConfigApply
     }
 
     /// <summary>Запускает это же приложение с правами администратора. null — пользователь отказался.</summary>
-    public static async Task<int?> RunElevatedAsync(string args)
+    public static async Task<int?> RunElevatedAsync(string args, bool admin = true)
     {
-        var psi = new ProcessStartInfo(Environment.ProcessPath!, args) { UseShellExecute = true, Verb = "runas" };
+        var psi = new ProcessStartInfo(Environment.ProcessPath!, args) { UseShellExecute = true, Verb = admin ? "runas" : "" };
         try
         {
             using var p = Process.Start(psi);
@@ -53,7 +53,10 @@ public static class ConfigApply
         try
         {
             await File.WriteAllTextAsync(tmp, JsonSerializer.Serialize(edited, RoyJsonContext.Default.NodeConfig));
-            var code = await RunElevatedAsync($"{ApplyArg} \"{tmp}\"");
+            // Переносная версия: данные в своей папке, права администратора нужны только для SSH
+            var admin = !Portable.On || SshChanges(edited);
+            var code = await RunElevatedAsync($"{ApplyArg} \"{tmp}\"", admin);
+            if (code == 0 && Portable.On) Portable.RestartAgent();
             if (code is null) return "Сохранение отменено (нужны права администратора).";
             if (code == 0) return null;
             var err = tmp + ".err";
@@ -63,6 +66,17 @@ public static class ConfigApply
         {
             try { File.Delete(tmp); File.Delete(tmp + ".err"); } catch { }
         }
+    }
+
+    private static bool SshChanges(NodeConfig edited)
+    {
+        try
+        {
+            var cur = ConfigLoader.LoadOrCreate(ConfigLoader.ResolveConfigPath([]));
+            return (edited.SshUser ?? "").Trim() != cur.SshUser ||
+                   (cur.SshUser.Length > 0 && !string.IsNullOrWhiteSpace(edited.NetworkKey));
+        }
+        catch { return true; }
     }
 
     private static int Apply(string tmp)
@@ -128,8 +142,11 @@ public static class ConfigApply
 
             ConfigLoader.Save(path, cur);
             GrantFolders(cur);
-            PrepareSelfUpdate();
-            RestartService();
+            if (!Portable.On)
+            {
+                PrepareSelfUpdate();
+                RestartService();
+            }
             return 0;
         }
         catch (Exception ex)

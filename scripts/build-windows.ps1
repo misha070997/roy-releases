@@ -25,6 +25,22 @@ Get-ChildItem "$out\agent" -Filter *.pdb | Remove-Item
 Compress-Archive -Path "$out\*" -DestinationPath "$root\out\roy-windows.zip" -Force
 Write-Host "Готово: $root\out\roy-windows.zip"
 
+# Переносная версия: те же файлы + portable.txt (данные в папке data, без службы и установки)
+$pt = Join-Path $root "out\portable\Roy"
+if (Test-Path (Split-Path $pt)) { Remove-Item (Split-Path $pt) -Recurse -Force }
+New-Item -ItemType Directory $pt | Out-Null
+Copy-Item "$out\agent", "$out\app", "$out\THIRD-PARTY-NOTICES.md", "$out\version.txt" $pt -Recurse
+Get-ChildItem "$pt\agent" -Filter *.ps1 | Remove-Item
+@"
+Roy — переносная версия.
+Запуск: app\Roy.exe. Установка и права администратора не нужны.
+Настройки и служебные данные — в папке data рядом с этим файлом.
+Агент работает, пока Roy открыт в трее (после перезагрузки ПК запустите Roy снова).
+Не удаляйте этот файл: по нему Roy понимает, что он переносной.
+"@ | Set-Content "$pt\portable.txt" -Encoding utf8
+Compress-Archive -Path $pt -DestinationPath "$root\out\RoyPortable.zip" -Force
+Write-Host "Готово: $root\out\RoyPortable.zip"
+
 # Установщик RoySetup.exe (Inno Setup 6). Если его нет — ставим через choco (есть на раннерах GitHub).
 $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1

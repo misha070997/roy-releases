@@ -126,8 +126,44 @@ public static class SshSetup
         catch { return 1; }
     }
 
+    // ---------- TailRemote (удалённый рабочий стол через Tailscale, tailremote.com) ----------
+
+    public const string TailRemoteSite = "https://tailremote.com";
+    private const string TailRemoteUrl =
+        "https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe";
+
+    /// <summary>Скачать и открыть установщик TailRemote на этом ПК.</summary>
+    public static async Task InstallTailRemoteHereAsync()
+    {
+        var f = Path.Combine(Path.GetTempPath(), "TailRemote-windows-x64-setup.exe");
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        await File.WriteAllBytesAsync(f, await http.GetByteArrayAsync(TailRemoteUrl));
+        Process.Start(new ProcessStartInfo(f) { UseShellExecute = true });
+    }
+
+    /// <summary>
+    /// Через SSH скачать установщик TailRemote на удалённый ПК и открыть его на экране вошедшего там пользователя
+    /// (тихая установка у TailRemote не описана, поэтому окно установщика появится на том ПК).
+    /// </summary>
+    public static Task<string?> InstallTailRemoteRemoteAsync(AgentClient agent, string user, string host)
+    {
+        var script = $$"""
+            $ErrorActionPreference = 'Stop'
+            $f = "$env:PUBLIC\Downloads\TailRemote-windows-x64-setup.exe"
+            Write-Host 'Downloading TailRemote...'
+            Invoke-WebRequest '{{TailRemoteUrl}}' -OutFile $f -UseBasicParsing
+            schtasks /create /tn RoyTailRemote /tr "`"$f`"" /sc once /st 23:59 /it /rl highest /ru $env:USERNAME /f | Out-Null
+            schtasks /run /tn RoyTailRemote | Out-Null
+            Start-Sleep 5
+            schtasks /delete /tn RoyTailRemote /f | Out-Null
+            Write-Host 'Installer is open on the remote screen. Finish it there (or via TailRemote/RDP).'
+            """;
+        var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
+        return ConnectAsync(agent, user, host, $"powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded}");
+    }
+
     /// <summary>Открывает терминал с SSH на устройство. Ключ при необходимости записывается (запрос прав администратора).</summary>
-    public static async Task<string?> ConnectAsync(AgentClient agent, string user, string host)
+    public static async Task<string?> ConnectAsync(AgentClient agent, string user, string host, string? command = null)
     {
         var pub = await agent.SshPublicKeyAsync();
         var current = File.Exists(KeyPath + ".pub") ? (await File.ReadAllTextAsync(KeyPath + ".pub")).Trim() : "";
@@ -138,7 +174,7 @@ public static class SshSetup
             if (code != 0) return "Не удалось подготовить ключ SSH (нужны права администратора).";
         }
 
-        var ssh = $"ssh -i \"{KeyPath}\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new {user}@{host}";
+        var ssh = $"ssh -i \"{KeyPath}\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new {user}@{host}" + (command is null ? "" : " " + command);
         try
         {
             Process.Start(new ProcessStartInfo("wt.exe", $"new-tab --title \"SSH {host}\" cmd /k {ssh}") { UseShellExecute = true });

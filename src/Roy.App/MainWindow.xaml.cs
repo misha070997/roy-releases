@@ -203,7 +203,20 @@ public sealed partial class MainWindow : Window
             {
                 if (pick.SelectedIndex >= 0) await ConnectSshAsync(sshTargets[pick.SelectedIndex], sshTargets[pick.SelectedIndex].SshUser!);
             };
-            Page.Children.Add(Buttons(pick, go));
+            var tr = new Button { Content = "Установить TailRemote", VerticalAlignment = VerticalAlignment.Bottom };
+            ToolTipService.SetToolTip(tr, "По SSH скачать TailRemote на выбранный ПК и открыть его установщик на экране того ПК");
+            tr.Click += async (_, _) =>
+            {
+                if (pick.SelectedIndex < 0) return;
+                var p = sshTargets[pick.SelectedIndex];
+                var ts = p.Routes.FirstOrDefault(r => r.Via == "tailscale")?.Address;
+                var host = ts is null ? p.Node.ToLowerInvariant() : ts[..ts.LastIndexOf(':')];
+                string? error;
+                try { error = await SshSetup.InstallTailRemoteRemoteAsync(_agent, p.SshUser!, host); }
+                catch (Exception ex) { error = ex.Message; }
+                if (error is not null) await MessageAsync("TailRemote", error);
+            };
+            Page.Children.Add(Buttons(pick, go, tr));
         }
         if (peers.Count == 0)
             Page.Children.Add(Note("Других устройств пока не видно. Чтобы добавить компьютер: поставьте на него Roy, " +
@@ -556,6 +569,17 @@ public sealed partial class MainWindow : Window
         Page.Children.Add(ssh);
         Page.Children.Add(Note("Включает OpenSSH Server Windows и пускает только из сети Tailscale и только с ключом вашей сети Roy " +
                                "(пароль не нужен). Первое включение ставит компонент Windows — это может занять несколько минут."));
+        var remote = new Button { Content = "Установить TailRemote" };
+        ToolTipService.SetToolTip(remote, "Удалённый рабочий стол через Tailscale. Скачает и откроет установщик на этом ПК.");
+        remote.Click += async (_, _) =>
+        {
+            remote.IsEnabled = false;
+            try { await SshSetup.InstallTailRemoteHereAsync(); }
+            catch (Exception ex) { await MessageAsync("TailRemote", "Не удалось скачать: " + ex.Message); }
+            remote.IsEnabled = true;
+        };
+        Page.Children.Add(Buttons(remote,
+            new HyperlinkButton { Content = "tailremote.com", NavigateUri = new Uri(SshSetup.TailRemoteSite) }));
 
         Page.Children.Add(Number("Приоритет хранения истории (если архивов нет на связи; больше — важнее)", c.Priority, 0, 100,
             v => c.Priority = v));

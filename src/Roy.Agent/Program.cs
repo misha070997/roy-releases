@@ -54,6 +54,8 @@ builder.Services.AddSingleton<UpdateService>();
 builder.Services.AddHostedService<FleetService>();
 builder.Services.AddSingleton<PeerDirectory>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PeerDirectory>());
+builder.Services.AddSingleton(new ConfigPath(configPath));
+builder.Services.AddSingleton<PairService>();
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SyncService>());
 
@@ -82,6 +84,13 @@ app.Use(async (ctx, next) =>
             await next();
         else
             ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+
+    // Подключение нового устройства по коду: у него ещё нет ключа сети, проверка — кодом (PairService)
+    if (ctx.Request.Path.Equals("/api/pair/join") && HttpMethods.IsPost(ctx.Request.Method))
+    {
+        await next();
         return;
     }
 
@@ -162,6 +171,13 @@ app.MapGet("/api/local/fleet", (FleetState f) =>
 });
 app.MapPost("/api/local/update", (HttpContext ctx, string v, string sha, long size, string sig, string targets, UpdateService u) =>
     u.PublishAsync(ctx, v, sha, size, sig, targets));
+
+// Подключение устройств по коду
+app.MapPost("/api/pair/join", (PairJoinRequest req, PairService p) => p.Join(req));
+app.MapPost("/api/local/pair/start", (PairService p) => Results.Json(p.Start(), RoyJsonContext.Default.PairResult));
+app.MapPost("/api/local/pair/cancel", (PairService p) => { p.Cancel(); return Results.Ok(); });
+app.MapPost("/api/local/pair/join", async (string code, PairService p, CancellationToken ct) =>
+    Results.Json(await p.JoinAsync(code, ct), RoyJsonContext.Default.PairResult));
 
 app.Services.GetRequiredService<UpdateService>().Cleanup();
 

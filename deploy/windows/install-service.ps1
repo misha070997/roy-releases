@@ -12,7 +12,8 @@ param(
     [ValidateSet('ServiceAccount', 'Mapping')]
     [string]$AccountMode = 'ServiceAccount',
     [string[]]$Folders = @(),
-    [string]$InstallDir = "$env:ProgramFiles\Roy"
+    [string]$InstallDir = "$env:ProgramFiles\Roy",
+    [string]$LogPath = ''   # установщик RoySetup.exe пишет сюда ход установки
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,17 +21,21 @@ $ServiceName = 'Roy'
 $SvcUser = 'roy-svc'
 $DataDir = Join-Path $env:ProgramData 'Roy'
 
-# 1. Файлы
 New-Item -ItemType Directory -Force $InstallDir, $DataDir | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'Roy.Agent.exe') $InstallDir -Force
-$exe = Join-Path $InstallDir 'Roy.Agent.exe'
+if ($LogPath) { Start-Transcript -Path $LogPath -Force | Out-Null }
+trap { if ($LogPath) { Stop-Transcript | Out-Null }; break }
 
-# 2. Остановить старую службу, если есть
+# 1. Остановить старую службу, если есть (иначе exe занят)
 if (Get-Service $ServiceName -ErrorAction SilentlyContinue) {
     Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
     sc.exe delete $ServiceName | Out-Null
     Start-Sleep 2
 }
+
+# 2. Файлы (установщик уже положил exe в InstallDir — тогда копировать не нужно)
+$exe = Join-Path $InstallDir 'Roy.Agent.exe'
+$src = Join-Path $PSScriptRoot 'Roy.Agent.exe'
+if ([IO.Path]::GetFullPath($src) -ne [IO.Path]::GetFullPath($exe)) { Copy-Item $src $InstallDir -Force }
 
 function Add-UserRight([string]$Sid, [string]$Right) {
     $tmp = Join-Path $env:TEMP "roy-secpol-$([guid]::NewGuid()).inf"
@@ -116,3 +121,4 @@ if (-not (Get-NetFirewallRule -DisplayName 'Roy Discovery' -ErrorAction Silently
 
 Start-Service $ServiceName
 Write-Host "Готово. Служба Roy запущена ($AccountMode). Конфиг: $DataDir\config.json"
+if ($LogPath) { Stop-Transcript | Out-Null }

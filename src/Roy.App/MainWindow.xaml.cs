@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Roy.Core.Config;
+using Roy.Core.Discovery;
 using Roy.Core.Status;
 using Roy.Core.Sync;
 using FileVersionInfo = Roy.Core.Sync.FileVersionInfo;
@@ -145,6 +146,27 @@ public sealed partial class MainWindow : Window
         var peers = await _agent.PeersAsync() ?? [];
         if (token != _render) return;
 
+        // Первый запуск: папок нет и никого не видно — предлагаем два простых пути
+        if (_cfg is { Folders.Count: 0 } && peers.Count == 0)
+        {
+            var first = new Button { Content = "Выбрать папку", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+            first.Click += async (_, _) => await AddFirstFolderAsync();
+            var join = new Button { Content = "Ввести код" };
+            join.Click += async (_, _) => await EnterCodeAsync();
+            Page.Children.Add(Card(new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    Text("С чего начать"),
+                    Note("Это первое устройство? Выберите папку, которую нужно держать одинаковой на всех компьютерах."),
+                    first,
+                    Note("Roy уже стоит на другом компьютере? Там нажмите «Пригласить устройство» и введите код здесь."),
+                    join,
+                },
+            }));
+        }
+
         Page.Children.Add(Header("Устройства"));
         Page.Children.Add(Row("●", $"{_status!.NodeName} (этот компьютер)", "на связи"));
         foreach (var p in peers.OrderByDescending(p => p.Online).ThenBy(p => p.Node, StringComparer.OrdinalIgnoreCase))
@@ -160,8 +182,106 @@ public sealed partial class MainWindow : Window
             Page.Children.Add(Row(p.Online ? "●" : "○", p.Node, detail, p.Online ? 1 : 0.6));
         }
         if (peers.Count == 0)
-            Page.Children.Add(Note("Других устройств пока не видно. Они находятся сами через Tailscale и локальную сеть, " +
-                                   "если на них стоит Roy с тем же ключом сети (Управление → Ключ сети)."));
+            Page.Children.Add(Note("Других устройств пока не видно. Чтобы добавить компьютер: поставьте на него Roy, " +
+                                   "здесь нажмите «Пригласить устройство», а там введите код."));
+
+        var invite = new Button { Content = "Пригласить устройство" };
+        invite.Click += async (_, _) => await InviteAsync();
+        var enter = new Button { Content = "Ввести код" };
+        enter.Click += async (_, _) => await EnterCodeAsync();
+        Page.Children.Add(new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0), Children = { Buttons(invite, enter) } });
+    }
+
+    // ---------- Подключение по коду ----------
+
+    private async Task InviteAsync()
+    {
+        PairResult r;
+        try { r = await _agent.PairStartAsync(); }
+        catch (Exception ex) { await MessageAsync("Не получилось", ex.Message); return; }
+        if (!r.Ok || r.Code is null) { await MessageAsync("Не получилось", r.Message); return; }
+
+        var code = new TextBlock
+        {
+            Text = r.Code, FontSize = 36, FontFamily = new FontFamily("Consolas"),
+            IsTextSelectionEnabled = true, HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var d = new ContentDialog
+        {
+            Title = "Код для нового устройства",
+            Content = new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    code,
+                    Note("На новом компьютере установите Roy, откройте его и нажмите «Ввести код». " +
+                         $"Код одноразовый и действует до {r.Expires?.ToLocalTime():HH:mm}. " +
+                         "Оба компьютера должны быть в Tailscale или в одной локальной сети."),
+                    Note("Не отправляйте код посторонним: с ним устройство получит доступ к вашим папкам."),
+                },
+            },
+            PrimaryButtonText = "Готово", CloseButtonText = "Отменить код",
+            DefaultButton = ContentDialogButton.Primary, XamlRoot = Root.XamlRoot,
+        };
+        if (await d.ShowAsync() != ContentDialogResult.Primary) await _agent.PairCancelAsync();
+        await RefreshAsync();
+    }
+
+    private async Task EnterCodeAsync()
+    {
+        var box = new TextBox { PlaceholderText = "K7M2-Q9XP", FontSize = 24, CharacterCasing = CharacterCasing.Upper, MaxLength = 12 };
+        var d = new ContentDialog
+        {
+            Title = "Подключиться к другому устройству",
+            Content = new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    Note("На компьютере, где Roy уже работает, нажмите «Пригласить устройство» и введите показанный код."),
+                    box,
+                    Note("Этот компьютер перейдёт в сеть того устройства. Папки, которые здесь уже синхронизировались, " +
+                         "останутся на диске, но в старой сети он больше участвовать не будет."),
+                },
+            },
+            PrimaryButtonText = "Подключиться", CloseButtonText = "Отмена",
+            DefaultButton = ContentDialogButton.Primary, XamlRoot = Root.XamlRoot,
+        };
+        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+
+        NodeInfo.Text = "Ищу устройство с этим кодом… (до минуты)";
+        PairResult r;
+        try { r = await _agent.PairJoinAsync(box.Text); }
+        catch (Exception ex) { r = new PairResult(false, ex.Message); }
+        await MessageAsync(r.Ok ? "Подключено" : "Не подключено", r.Message);
+        if (r.Ok)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8)); // служба перезапускается
+            _tab = "folders";
+            Nav.SelectedItem = Nav.MenuItems[1];
+        }
+        await RefreshAsync();
+    }
+
+    private async Task AddFirstFolderAsync()
+    {
+        if (_cfg is null || await PickFolderAsync() is not { } picked) return;
+        var id = new string(Path.GetFileName(picked.TrimEnd('\\'))
+            .Where(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_').ToArray()).ToLowerInvariant();
+        if (id.Length == 0) id = "papka";
+        _cfg.Folders.Add(new SyncFolder { Id = id, Path = picked });
+        var error = await ConfigApply.SaveAsync(_cfg);
+        if (error is not null)
+        {
+            _cfg.Folders.RemoveAll(f => f.Path == picked);
+            await MessageAsync("Не сохранено", error);
+            return;
+        }
+        _dirty = false;
+        await MessageAsync("Готово", $"Папка {picked} синхронизируется. Чтобы добавить другой компьютер, " +
+                                     "поставьте на него Roy и нажмите здесь «Пригласить устройство».");
+        await RefreshAsync();
     }
 
     // ---------- Папки ----------

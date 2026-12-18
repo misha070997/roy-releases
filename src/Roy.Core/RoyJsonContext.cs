@@ -24,4 +24,8 @@ namespace Roy.Core;
 [JsonSerializable(typeof(Roy.Core.Fleet.FleetSettings))]
 [JsonSerializable(typeof(Roy.Core.Fleet.UpdateResult))]
 [JsonSerializable(typeof(List<Roy.Core.Fleet.UpdateResult>))]
+[JsonSerializable(typeof(PairJoinRequest))]
+[JsonSerializable(typeof(PairJoinResponse))]
+[JsonSerializable(typeof(PairSecret))]
+[JsonSerializable(typeof(PairResult))]
 public partial class RoyJsonContext : JsonSerializerContext;

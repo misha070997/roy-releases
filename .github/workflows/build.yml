@@ -34,6 +34,11 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
+          name: RoySetup
+          path: out/RoySetup.exe
+
+      - uses: actions/upload-artifact@v5
+        with:
           name: roy-windows
           path: out/roy-windows.zip
 

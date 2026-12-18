@@ -49,6 +49,28 @@ public sealed class AgentClient(int port)
         return await resp.Content.ReadFromJsonAsync(RoyJsonContext.Default.ListUpdateResult, cts.Token) ?? [];
     }
 
+    // ---------- подключение устройств по коду ----------
+
+    private async Task<PairResult> PostPairAsync(string path)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, Base + path);
+        req.Headers.Add("X-Roy-Local", "1");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var resp = await UploadHttp.SendAsync(req, cts.Token);
+        return await resp.Content.ReadFromJsonAsync(RoyJsonContext.Default.PairResult, cts.Token)
+               ?? new PairResult(false, $"ответ {(int)resp.StatusCode}");
+    }
+
+    public Task<PairResult> PairStartAsync() => PostPairAsync("api/local/pair/start");
+    public Task<PairResult> PairJoinAsync(string code) => PostPairAsync($"api/local/pair/join?code={Uri.EscapeDataString(code)}");
+
+    public async Task PairCancelAsync()
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, Base + "api/local/pair/cancel");
+        req.Headers.Add("X-Roy-Local", "1");
+        try { using var _ = await Http.SendAsync(req); } catch (HttpRequestException) { }
+    }
+
     private static readonly HttpClient UploadHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     public async Task<HistoryRestoreResult> RestoreAsync(string folder, string path, string version, string? node)

@@ -17,6 +17,15 @@ public static class LanBeacon
         return Encoding.UTF8.GetBytes($"{Magic}\n{node}\n{port}\n{ts}\n{RoyAuth.BeaconMac(networkKey, node, port, ts)}");
     }
 
+    /// <summary>Похоже на маяк Roy (подпись не проверяется: ключ сети может быть чужой). Отдаёт порт агента отправителя.</summary>
+    public static bool LooksLike(ReadOnlySpan<byte> data, out int port)
+    {
+        port = 0;
+        if (data.Length is < 10 or > 512) return false;
+        var p = Encoding.UTF8.GetString(data).Split('\n');
+        return p.Length == 5 && p[0] == Magic && int.TryParse(p[2], out port) && port is >= 1 and <= 65535;
+    }
+
     public static bool TryParse(string networkKey, ReadOnlySpan<byte> data, out string node, out int port)
     {
         node = "";

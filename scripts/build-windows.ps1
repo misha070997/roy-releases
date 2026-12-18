@@ -24,3 +24,17 @@ Get-ChildItem "$out\agent" -Filter *.pdb | Remove-Item
 
 Compress-Archive -Path "$out\*" -DestinationPath "$root\out\roy-windows.zip" -Force
 Write-Host "Готово: $root\out\roy-windows.zip"
+
+# Установщик RoySetup.exe (Inno Setup 6). Если его нет — ставим через choco (есть на раннерах GitHub).
+$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc -and (Get-Command choco -ErrorAction SilentlyContinue)) {
+    choco install innosetup -y --no-progress | Out-Host
+    $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $iscc) { throw 'Не найден Inno Setup 6 (ISCC.exe)' }
+$ver = (Get-Content "$out\version.txt").Trim()
+& $iscc "/DAppVersion=$ver" "$root\deploy\windows\roy.iss"
+if ($LASTEXITCODE) { throw 'Сборка установщика не удалась' }
+Write-Host "Готово: $root\out\RoySetup.exe"

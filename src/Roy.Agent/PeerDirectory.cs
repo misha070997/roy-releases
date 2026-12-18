@@ -38,6 +38,26 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
     private readonly Dictionary<string, (string Role, int Priority)> _info = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<NodeReach>> _reach = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Version, string? Fleet)> _meta = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Uri, DateTimeOffset> _foreign = new();
+    private List<Uri> _tailnet = [];
+
+    /// <summary>
+    /// Куда стучаться с кодом подключения: устройства Tailscale на связи, Roy из других сетей в локальной сети
+    /// и адреса из конфига. Узлы своей сети не нужны — с ними уже есть связь.
+    /// </summary>
+    public List<Uri> PairCandidates()
+    {
+        var now = DateTimeOffset.Now;
+        lock (_lock)
+        {
+            foreach (var (u, t) in _foreign.ToList())
+                if (now - t > HintTtl) _foreign.Remove(u);
+            var own = _candidates.Values.Where(c => c.Ok || c.Self).Select(c => c.Uri).ToHashSet();
+            return _foreign.Keys.Concat(_tailnet)
+                .Concat(cfg.Peers.Select(ConfigLoader.TryPeerUri).OfType<Uri>())
+                .Distinct().Where(u => !own.Contains(u)).Take(MaxCandidates).ToList();
+        }
+    }
 
     /// <summary>Узлы на связи с ролью и приоритетом (этап 4: кто хранит историю).</summary>
     public List<(string Node, string Role, int Priority)> OnlineRoles()
@@ -163,9 +183,14 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
         foreach (var p in cfg.Peers)
             if (ConfigLoader.TryPeerUri(p) is { } u) AddHint(u, permanent: true);
 
-        if (cfg.TailscalePeers && ts.Current is { Running: true, ExePath: { } exe })
-            foreach (var p in await TailscaleProbe.ListPeersAsync(exe, ct))
-                if (p.Online) AddHint(new Uri($"http://{p.Ip}:{cfg.Port}/"), permanent: false);
+        if (ts.Current is { Running: true, ExePath: { } exe })
+        {
+            var online = (await TailscaleProbe.ListPeersAsync(exe, ct)).Where(p => p.Online)
+                .Select(p => new Uri($"http://{p.Ip}:{cfg.Port}/")).ToList();
+            lock (_lock) _tailnet = online;
+            if (cfg.TailscalePeers)
+                foreach (var u in online) AddHint(u, permanent: false);
+        }
 
         List<Candidate> due;
         var now = DateTimeOffset.Now;
@@ -376,7 +401,13 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
             catch (OperationCanceledException) { return; }
             catch (SocketException) { continue; } // например, ICMP «порт недоступен» на Windows
 
-            if (!LanBeacon.TryParse(cfg.NetworkKey, r.Buffer, out var node, out var port)) continue;
+            if (!LanBeacon.TryParse(cfg.NetworkKey, r.Buffer, out var node, out var port))
+            {
+                // Маяк Roy из другой сети: адрес пригодится, чтобы подключиться к ней по коду
+                if (LanBeacon.LooksLike(r.Buffer, out var foreignPort))
+                    lock (_lock) _foreign[new Uri($"http://{r.RemoteEndPoint.Address}:{foreignPort}/")] = DateTimeOffset.Now;
+                continue;
+            }
             if (string.Equals(node, cfg.NodeName, StringComparison.OrdinalIgnoreCase)) continue;
             AddHint(new Uri($"http://{r.RemoteEndPoint.Address}:{port}/"), permanent: false);
         }

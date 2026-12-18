@@ -581,6 +581,21 @@ public sealed partial class MainWindow : Window
         Page.Children.Add(Buttons(remote,
             new HyperlinkButton { Content = "tailremote.com", NavigateUri = new Uri(SshSetup.TailRemoteSite) }));
 
+        if (!Portable.On)
+        {
+            Page.Children.Add(Header("Обслуживание"));
+            var tools = new Button { Content = "Диагностика · Обновить · Переустановить · Удалить" };
+            tools.Click += (_, _) =>
+            {
+                var ps1 = Path.Combine(AppContext.BaseDirectory, "..", "agent", "roy-tools.ps1");
+                if (!File.Exists(ps1)) { _ = MessageAsync("Обслуживание", "Не найден " + Path.GetFullPath(ps1)); return; }
+                Process.Start(new ProcessStartInfo("powershell.exe",
+                    $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{Path.GetFullPath(ps1)}\"") { UseShellExecute = false, CreateNoWindow = true });
+            };
+            Page.Children.Add(tools);
+            Page.Children.Add(Note("Обновление и переустановка скачивают актуальную версию с GitHub. Удаление спросит подтверждение дважды; папки с файлами не удаляются."));
+        }
+
         Page.Children.Add(Number("Приоритет хранения истории (если архивов нет на связи; больше — важнее)", c.Priority, 0, 100,
             v => c.Priority = v));
 

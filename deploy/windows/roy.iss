@@ -1,6 +1,6 @@
 ﻿; Установщик Roy (Inno Setup 6). Собирается в GitHub Actions: scripts/build-windows.ps1
 ; Ставит программу в Program Files\Roy, службу Roy (скрытая учётка roy-svc), значок в трее с автозапуском.
-; Удаление убирает службу и учётку; папки синхронизации и C:\ProgramData\Roy не трогает.
+; Удаление из «Программ» убирает службу и учётку; полное удаление со всеми следами — roy-tools.ps1 (Обслуживание).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -37,6 +37,8 @@ Source: "..\..\out\windows\*"; DestDir: "{app}"; Flags: recursesubdirs ignorever
 Name: "{autoprograms}\Roy"; Filename: "{app}\app\Roy.exe"
 ; Значок в трее у каждого пользователя после входа
 Name: "{commonstartup}\Roy"; Filename: "{app}\app\Roy.exe"
+; Обслуживание: диагностика, обновление, переустановка, полное удаление
+Name: "{autoprograms}\Roy — обслуживание"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\agent\roy-tools.ps1"""; IconFilename: "{app}\app\Roy.exe"
 
 [Run]
 Filename: "{app}\app\Roy.exe"; Description: "Открыть Roy"; Flags: nowait postinstall runasoriginaluser
@@ -46,6 +48,33 @@ Filename: "taskkill.exe"; Parameters: "/IM Roy.exe /F"; Flags: runhidden; RunOnc
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\agent\uninstall-service.ps1"" -RemoveServiceAccount"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveService"
 
 [Code]
+function InitializeSetup: Boolean;
+var
+  Code: Integer;
+  Tools: String;
+begin
+  Result := True;
+  // Roy уже стоит и установщик запущен вручную: предлагаем переустановку или обслуживание
+  if WizardSilent or not RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E3A1F52-5C1B-4D8E-9A61-2B7F0C4D9E10}_is1') then Exit;
+  case TaskDialogMsgBox('Roy уже установлен на этом ПК',
+      'Переустановить — поставить эту версию поверх (настройки и ключ сети сохранятся).' + #13#10 +
+      'Обслуживание — диагностика, обновление с GitHub или полное удаление.',
+      mbConfirmation, MB_YESNOCANCEL, ['Переустановить', 'Обслуживание', 'Отмена'], 0) of
+    IDYES: Result := True;
+    IDNO:
+      begin
+        Result := False;
+        ExtractTemporaryFile('roy-tools.ps1');
+        Tools := ExpandConstant('{%TEMP}\roy-tools.ps1');
+        FileCopy(ExpandConstant('{tmp}\roy-tools.ps1'), Tools, False);
+        Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + Tools + '"',
+          '', SW_HIDE, ewWaitUntilTerminated, Code);
+      end;
+  else
+    Result := False;
+  end;
+end;
+
 procedure StopRoy;
 var
   Code: Integer;

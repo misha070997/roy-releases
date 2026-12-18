@@ -46,6 +46,23 @@ jobs:
           else { gh release create "v$v" @files --title "Roy $v" --notes "Установка: RoySetup.exe. Без установки: RoyPortable.zip — распаковать и запустить app\Roy.exe." --target $env:GITHUB_SHA }
           if ($LASTEXITCODE) { throw 'Не удалось выложить в Releases' }
 
+      # Открытый репозиторий только с установщиками: оттуда «Обновить» скачивает без входа.
+      # Нужен секрет RELEASES_TOKEN (fine-grained, Contents: write только на roy-releases).
+      - name: Выложить в roy-releases
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          $v = (Get-Content out/windows/version.txt).Trim()
+          if (-not $env:RELEASES_TOKEN) { Write-Host 'Нет секрета RELEASES_TOKEN — пропускаю'; exit 0 }
+          $files = @('out/RoySetup.exe', 'out/RoyPortable.zip')
+          gh release view "v$v" -R misha070997/roy-releases *> $null
+          if ($LASTEXITCODE -eq 0) { gh release upload "v$v" @files --clobber -R misha070997/roy-releases }
+          else { gh release create "v$v" @files -R misha070997/roy-releases --title "Roy $v" --notes "Установка: RoySetup.exe. Без установки: RoyPortable.zip." }
+          if ($LASTEXITCODE) { throw 'Не удалось выложить в roy-releases' }
+
       # Артефакты — запасной путь; место под них ограничено, поэтому их ошибка сборку не валит
       - uses: actions/upload-artifact@v5
         continue-on-error: true

@@ -2,6 +2,6 @@
   <Folder Name="/src/">
     <Project Path="src/Roy.Core/Roy.Core.csproj" />
     <Project Path="src/Roy.Agent/Roy.Agent.csproj" />
-    <Project Path="src/Roy.App/Roy.App.csproj" />
+    <Project Path="src/Roy.Tray/Roy.Tray.csproj" />
   </Folder>
 </Solution>

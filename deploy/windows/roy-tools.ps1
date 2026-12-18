@@ -58,7 +58,7 @@ function Invoke-Diagnose {
     Add "Установленная версия: $(Get-InstalledVersion)"
     try { $l = Get-LatestRelease; Add "Последняя на GitHub:  $($l.Version)" } catch { Add "Последняя на GitHub:  не удалось узнать ($($_.Exception.Message))" }
     Add "Папка программы: $InstallDir  (есть: $(Test-Path $InstallDir))"
-    foreach ($f in 'app\Roy.exe', 'app\Roy.pri', 'agent\Roy.Agent.exe') {
+    foreach ($f in 'app\Roy.exe', 'agent\Roy.Agent.exe') {
         Add "  $f : $(if (Test-Path (Join-Path $InstallDir $f)) { 'есть' } else { 'НЕТ' })"
     }
     Add ''

@@ -33,10 +33,14 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "..\..\out\windows\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
+[InstallDelete]
+; С 0.2.0 окно — веб-страница: убираем файлы прежнего окна (WinUI) из папки программы
+Type: filesandordirs; Name: "{app}\app"
+
 [Icons]
 Name: "{autoprograms}\Roy"; Filename: "{app}\app\Roy.exe"
 ; Значок в трее у каждого пользователя после входа
-Name: "{commonstartup}\Roy"; Filename: "{app}\app\Roy.exe"
+Name: "{commonstartup}\Roy"; Filename: "{app}\app\Roy.exe"; Parameters: "--background"
 ; Обслуживание: диагностика, обновление, переустановка, полное удаление
 Name: "{autoprograms}\Roy — обслуживание"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\agent\roy-tools.ps1"""; IconFilename: "{app}\app\Roy.exe"
 

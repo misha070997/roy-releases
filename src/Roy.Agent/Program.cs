@@ -56,6 +56,7 @@ builder.Services.AddSingleton<PeerDirectory>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PeerDirectory>());
 builder.Services.AddSingleton(new ConfigPath(configPath));
 builder.Services.AddSingleton<PairService>();
+builder.Services.AddSingleton<TrayQueue>();
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SyncService>());
 
@@ -72,6 +73,22 @@ app.Use(async (ctx, next) =>
     if (loopback && ctx.Request.Path.StartsWithSegments("/api/status"))
     {
         await next();
+        return;
+    }
+
+    // Веб-окно Roy: страница — только с этого компьютера и по адресу 127.0.0.1/localhost
+    if (HttpMethods.IsGet(ctx.Request.Method) && LocalUi.IsAsset(ctx.Request.Path.Value ?? "/"))
+    {
+        var h = ctx.Request.Host.Host;
+        if (loopback && h is "127.0.0.1" or "localhost" && LocalUi.Asset(ctx.Request.Path.Value ?? "/") is { } asset)
+        {
+            ctx.Response.ContentType = asset.Type;
+            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers["X-Frame-Options"] = "DENY";
+            ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'";
+            await ctx.Response.Body.WriteAsync(asset.Data);
+        }
+        else ctx.Response.StatusCode = StatusCodes.Status404NotFound;
         return;
     }
 
@@ -193,6 +210,8 @@ app.MapPost("/api/local/tailscale", async (HttpContext ctx, TailscaleMonitor ts)
 app.MapPost("/api/local/pair/cancel", (PairService p) => { p.Cancel(); return Results.Ok(); });
 app.MapPost("/api/local/pair/join", async (string code, PairService p, CancellationToken ct) =>
     Results.Json(await p.JoinAsync(code, ct), RoyJsonContext.Default.PairResult));
+
+LocalUi.Map(app);
 
 app.Services.GetRequiredService<UpdateService>().Cleanup();
 

@@ -12,14 +12,15 @@ dotnet publish "$root\src\Roy.Agent\Roy.Agent.csproj" -c Release -r win-x64 `
     -p:PublishAot=true -o "$out\agent"
 if ($LASTEXITCODE) { throw 'Сборка агента не удалась' }
 
-dotnet publish "$root\src\Roy.App\Roy.App.csproj" -c Release -r win-x64 `
-    -p:Platform=x64 -o "$out\app"
-if ($LASTEXITCODE) { throw 'Сборка приложения не удалась' }
+# Значок в трее (Roy.exe): маленький Native AOT, окно — веб-страница службы в Edge
+dotnet publish "$root\src\Roy.Tray\Roy.Tray.csproj" -c Release -r win-x64 `
+    -p:PublishAot=true -o "$out\app"
+if ($LASTEXITCODE) { throw 'Сборка значка в трее не удалась' }
+Get-ChildItem "$out\app" -Filter *.pdb | Remove-Item
 
 Copy-Item "$root\deploy\windows\*.ps1" "$out\agent\"
 Copy-Item "$root\THIRD-PARTY-NOTICES.md" $out
 Get-ChildItem "$out\agent" -Filter *.pdb | Remove-Item
-if (-not (Test-Path "$out\app\Roy.pri")) { throw "Нет app\Roy.pri — окно не запустится" }
 # Этап 7: номер версии для раздачи обновлений из окна
 ([xml](Get-Content "$root\Directory.Build.props")).Project.PropertyGroup.Version | Set-Content "$out\version.txt" -Encoding ascii
 

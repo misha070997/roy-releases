@@ -13,6 +13,10 @@ namespace Roy.Core;
     ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip,
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(NodeConfig))]
+[JsonSerializable(typeof(TrayTask))]
+[JsonSerializable(typeof(TrayTaskState))]
+[JsonSerializable(typeof(SaveResult))]
+[JsonSerializable(typeof(List<SyncFolder>))]
 [JsonSerializable(typeof(AgentStatus))]
 [JsonSerializable(typeof(FolderIndexData))]
 [JsonSerializable(typeof(List<FolderSyncStatus>))]

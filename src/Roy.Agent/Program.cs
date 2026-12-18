@@ -182,6 +182,14 @@ app.MapGet("/api/local/ssh", (NodeConfig c) =>
 // Подключение устройств по коду
 app.MapPost("/api/pair/join", (PairJoinRequest req, PairService p) => p.Join(req));
 app.MapPost("/api/local/pair/start", (PairService p) => Results.Json(p.Start(), RoyJsonContext.Default.PairResult));
+app.MapPost("/api/local/tailscale", async (HttpContext ctx, TailscaleMonitor ts) =>
+{
+    using var r = new StreamReader(ctx.Request.Body);
+    var body = await r.ReadToEndAsync();
+    if (body.Length > 4_000_000) return Results.BadRequest();
+    ts.Push(Roy.Core.Tailscale.TailscaleProbe.ParsePeers(body));
+    return Results.Ok();
+});
 app.MapPost("/api/local/pair/cancel", (PairService p) => { p.Cancel(); return Results.Ok(); });
 app.MapPost("/api/local/pair/join", async (string code, PairService p, CancellationToken ct) =>
     Results.Json(await p.JoinAsync(code, ct), RoyJsonContext.Default.PairResult));

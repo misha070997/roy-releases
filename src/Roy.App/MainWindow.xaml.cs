@@ -46,6 +46,25 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(560, 680));
         ExtendsContentIntoTitleBar = false;
+        _ = PushTailscaleLoopAsync();
+    }
+
+    /// <summary>Раз в 30 с передаёт агенту список устройств Tailscale (служба под своей учёткой его не видит).</summary>
+    private async Task PushTailscaleLoopAsync()
+    {
+        while (true)
+        {
+            try
+            {
+                if (Roy.Core.Tailscale.TailscaleProbe.FindExe() is { } exe)
+                {
+                    var (code, json) = await Roy.Core.Tailscale.TailscaleProbe.RunAsync(exe, "status --json", CancellationToken.None);
+                    if (code == 0) await _agent.PushTailscaleAsync(json);
+                }
+            }
+            catch { }
+            await Task.Delay(TimeSpan.FromSeconds(30));
+        }
     }
 
     /// <summary>Ждёт, пока содержимое окна загрузится (нужно для диалогов).</summary>
@@ -314,7 +333,13 @@ public sealed partial class MainWindow : Window
 
     private async Task AddFirstFolderAsync()
     {
-        if (_cfg is null || await PickFolderAsync() is not { } picked) return;
+        _cfg ??= await _agent.ConfigAsync();
+        if (_cfg is null)
+        {
+            await MessageAsync("Нет связи", "Служба Roy не отдала настройки. Подождите несколько секунд и попробуйте ещё раз.");
+            return;
+        }
+        if (await PickFolderAsync() is not { } picked) return;
         var id = new string(Path.GetFileName(picked.TrimEnd('\\'))
             .Where(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_').ToArray()).ToLowerInvariant();
         if (id.Length == 0) id = "papka";
@@ -870,11 +895,18 @@ public sealed partial class MainWindow : Window
 
     private async Task<string?> PickFolderAsync()
     {
-        var picker = new Windows.Storage.Pickers.FolderPicker();
-        picker.FileTypeFilter.Add("*");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var folder = await picker.PickSingleFolderAsync();
-        return folder?.Path;
+        // Новый выбор папки Windows App SDK 1.8: работает и без MSIX-пакета (старый Windows.Storage молча не открывался)
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(AppWindow.Id);
+            var r = await picker.PickSingleFolderAsync();
+            return r?.Path;
+        }
+        catch (Exception ex)
+        {
+            await MessageAsync("Выбор папки", "Не удалось открыть выбор папки: " + ex.Message);
+            return null;
+        }
     }
 
     private async Task<bool> ConfirmAsync(string title, string text, string ok)

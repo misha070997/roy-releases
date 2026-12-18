@@ -187,7 +187,9 @@ public sealed class PeerDirectory(NodeConfig cfg, TailscaleMonitor ts, FleetStat
 
         if (ts.Current is { Running: true, ExePath: { } exe })
         {
-            var online = (await TailscaleProbe.ListPeersAsync(exe, ct)).Where(p => p.Online)
+            var list = await TailscaleProbe.ListPeersAsync(exe, ct);
+            if (list.Count == 0) list = ts.Pushed;
+            var online = list.Where(p => p.Online)
                 .Select(p => new Uri($"http://{p.Ip}:{cfg.Port}/")).ToList();
             lock (_lock) _tailnet = online;
             if (cfg.TailscalePeers)

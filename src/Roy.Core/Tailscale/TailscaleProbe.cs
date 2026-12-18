@@ -33,7 +33,28 @@ public static class TailscaleProbe
         var version = code == 0 ? output.Split('\n').FirstOrDefault()?.Trim() : null;
 
         var (statusCode, _) = await RunAsync(exe, "status", ct);
-        return new TailscaleInfo(true, statusCode == 0, version, exe);
+        // Служба работает под своей учёткой, а Tailscale на Windows отвечает только пользователю,
+        // который в нём вошёл (и администраторам). Поэтому «подключён» проверяем ещё и по адаптеру.
+        return new TailscaleInfo(true, statusCode == 0 || HasTailscaleAddress(), version, exe);
+    }
+
+    /// <summary>Есть ли работающий адаптер Tailscale с адресом 100.64.0.0/10.</summary>
+    public static bool HasTailscaleAddress()
+    {
+        try
+        {
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                foreach (var a in ni.GetIPProperties().UnicastAddresses)
+                {
+                    var b = a.Address.GetAddressBytes();
+                    if (b.Length == 4 && b[0] == 100 && (b[1] & 0xC0) == 64) return true;
+                }
+            }
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException) { }
+        return false;
     }
 
     /// <summary>IPv4-адреса устройств Tailscale, которые сейчас в сети (из `tailscale status --json`).</summary>
@@ -41,7 +62,13 @@ public static class TailscaleProbe
     {
         var result = new List<TailscalePeer>();
         var (code, output) = await RunAsync(exe, "status --json", ct);
-        if (code != 0) return result;
+        return code == 0 ? ParsePeers(output) : result;
+    }
+
+    /// <summary>Разбор вывода `tailscale status --json`.</summary>
+    public static List<TailscalePeer> ParsePeers(string output)
+    {
+        var result = new List<TailscalePeer>();
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(output);

@@ -73,6 +73,14 @@ public sealed class AgentClient(int port)
     public Task<PairResult> PairStartAsync() => PostPairAsync("api/local/pair/start");
     public Task<PairResult> PairJoinAsync(string code) => PostPairAsync($"api/local/pair/join?code={Uri.EscapeDataString(code)}");
 
+    /// <summary>Передаёт агенту `tailscale status --json` (служба сама его получить не может).</summary>
+    public async Task PushTailscaleAsync(string json)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, Base + "api/local/tailscale") { Content = new StringContent(json) };
+        req.Headers.Add("X-Roy-Local", "1");
+        try { using var _ = await Http.SendAsync(req); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
+    }
+
     public async Task PairCancelAsync()
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, Base + "api/local/pair/cancel");

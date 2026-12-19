@@ -13,7 +13,13 @@ export LANG=C.UTF-8
 # Как у пользователя: скрипт приходит по каналу, ответы вводятся с терминала
 cat > /tmp/first.exp <<'X'
 set timeout 400
-proc want {p a} { expect { -re $p { send -- "$a\r" } timeout { puts "нет вопроса: $p"; exit 9 } eof { puts "скрипт завершился раньше: $p"; exit 9 } } }
+proc want {p a} {
+  expect {
+    -re $p { send -- "$a\r" }
+    timeout { puts "нет вопроса: $p"; exit 9 }
+    eof { puts "скрипт завершился раньше: $p"; exit 9 }
+  }
+}
 spawn bash -c "cat /src/install.sh | bash"
 want "Установить его" "y"
 want "Папка для файлов" "/srv/roy-test"

@@ -24,13 +24,20 @@ public sealed partial class SyncService : BackgroundService
 
     private readonly PeerDirectory _peers;
 
-    public SyncService(NodeConfig cfg, ILogger<SyncService> log, StatePaths paths, PeerDirectory peers)
+    public SyncService(NodeConfig cfg, ILogger<SyncService> log, StatePaths paths, ConfigPath configPath, PeerDirectory peers)
     {
         _cfg = cfg;
         _peers = peers;
         _log = log;
+        var logDir = ConfigLoader.ResolveLogDirectory(cfg, configPath.Value);
         foreach (var f in cfg.Folders)
-            _folders[f.Id] = new FolderRuntime(f.Id, ConfigLoader.ExpandPath(f.Path), FolderIndex.Load(f.Id, paths.StateDir));
+        {
+            var root = ConfigLoader.ExpandPath(f.Path);
+            var self = SelfPaths.Masks(root, configPath.Value, paths.StateDir, logDir, ConfigLoader.PortableRoot());
+            if (self.Count > 0)
+                log.LogInformation("Папка {Id}: собственные файлы Roy не синхронизирую: {Masks}", f.Id, string.Join(", ", self));
+            _folders[f.Id] = new FolderRuntime(f.Id, root, FolderIndex.Load(f.Id, paths.StateDir), self, [.. cfg.Exclude, .. self]);
+        }
     }
 
     public FolderRuntime? Find(string id) => _folders.GetValueOrDefault(id);
@@ -80,7 +87,7 @@ public sealed partial class SyncService : BackgroundService
         EnsureMetaDir(f);
 
         var stats = new ScanStats();
-        var changes = await FolderScanner.ScanAsync(f.Root, f.Index, _cfg.NodeName, _cfg.Exclude, _log, ct, stats);
+        var changes = await FolderScanner.ScanAsync(f.Root, f.Index, _cfg.NodeName, f.Exclude, _log, ct, stats);
         f.Busy = stats.Busy;
         if (ScanStats.IsMass(stats.Deleted, stats.LiveBefore))
             Warn(f, $"здесь разом пропало файлов: {stats.Deleted} из {stats.LiveBefore}. Удаление разослано на все устройства; если это ошибка — файлы можно вернуть из истории");
@@ -123,7 +130,7 @@ public sealed partial class SyncService : BackgroundService
                     _log.LogWarning("Узел {Peer} прислал недопустимый путь {Path} — пропущен", peer, r.Path);
                     continue;
                 }
-                if (FolderScanner.IsExcluded(rel, _cfg.Exclude)) continue;
+                if (FolderScanner.IsExcluded(rel, f.Exclude)) continue;
 
                 var local = f.Index.Get(rel);
                 var order = local is null ? VvOrder.Newer : VersionVector.Compare(r, local);
@@ -346,6 +353,14 @@ public sealed partial class SyncService : BackgroundService
 
     // ---------- отдача файлов другим узлам ----------
 
+    /// <summary>Индекс для других узлов — без собственных файлов Roy (они могли попасть в него до версии 0.2.2).</summary>
+    public static FolderIndexData SharedIndex(FolderRuntime f)
+    {
+        var data = f.Index.Snapshot();
+        if (f.Self.Count > 0) data.Entries.RemoveAll(e => FolderScanner.IsExcluded(e.Path, f.Self));
+        return data;
+    }
+
     public async Task<IResult> ServeBlockAsync(HttpContext ctx, string id)
     {
         var f = Find(id);
@@ -354,6 +369,7 @@ public sealed partial class SyncService : BackgroundService
         var q = ctx.Request.Query;
         var path = q["path"].ToString();
         if (!PathGuard.TryNormalize(path, out var rel) || rel != path) return Results.BadRequest();
+        if (FolderScanner.IsExcluded(rel, f.Self)) return Results.NotFound();
         if (!long.TryParse(q["offset"].ToString(), out var offset)) return Results.BadRequest();
 
         var e = f.Index.Get(rel);
@@ -488,8 +504,13 @@ public sealed partial class SyncService : BackgroundService
 
 public sealed record StatePaths(string StateDir);
 
-public sealed class FolderRuntime(string id, string root, FolderIndex index)
+public sealed class FolderRuntime(string id, string root, FolderIndex index,
+    IReadOnlyList<string> self, IReadOnlyList<string> exclude)
 {
+    /// <summary>Маски собственных файлов Roy внутри папки (SelfPaths).</summary>
+    public IReadOnlyList<string> Self { get; } = self;
+    /// <summary>Исключения из настроек и собственные файлы Roy.</summary>
+    public IReadOnlyList<string> Exclude { get; } = exclude;
     public string Id { get; } = id;
     public string Root { get; } = root;
     public FolderIndex Index { get; } = index;

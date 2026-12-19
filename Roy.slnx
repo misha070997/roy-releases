@@ -4,4 +4,7 @@
     <Project Path="src/Roy.Agent/Roy.Agent.csproj" />
     <Project Path="src/Roy.Tray/Roy.Tray.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Roy.Core.Tests/Roy.Core.Tests.csproj" />
+  </Folder>
 </Solution>

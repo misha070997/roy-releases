@@ -80,7 +80,10 @@ public static class FleetStore
         f.Sig = "";
         try
         {
-            var body = JsonSerializer.Serialize(f, RoyJsonContext.Default.FleetSettings);
+            // Переносы строк в JSON зависят от системы (Windows — CRLF, Linux — LF), а подпись должна совпадать везде.
+            // Берём CRLF: так уже подписаны настройки узлами Windows. Внутри строк JSON переносы экранированы.
+            var body = JsonSerializer.Serialize(f, RoyJsonContext.Default.FleetSettings)
+                .Replace("\r\n", "\n").Replace("\n", "\r\n");
             return Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key),
                 Encoding.UTF8.GetBytes("roy-fleet1\n" + body)));
         }

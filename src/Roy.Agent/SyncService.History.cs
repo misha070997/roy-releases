@@ -85,6 +85,7 @@ public sealed partial class SyncService
             {
                 ct.ThrowIfCancellationRequested();
                 if (!PathGuard.TryNormalize(v.Path, out var rel) || rel != v.Path) continue;
+                if (FolderScanner.IsExcluded(rel, f.Self)) continue;
                 if (mine.Contains((rel, v.Hash))) continue;
                 try
                 {
@@ -137,7 +138,9 @@ public sealed partial class SyncService
         if (f is null) return Results.NotFound();
         string? rel = null;
         if (!string.IsNullOrEmpty(path) && (!PathGuard.TryNormalize(path, out rel) || rel != path)) return Results.BadRequest();
-        var list = VersionStore.List(f.Root, rel).Select(v => v with { Node = _cfg.NodeName }).ToList();
+        var list = VersionStore.List(f.Root, rel)
+            .Where(v => !FolderScanner.IsExcluded(v.Path, f.Self))
+            .Select(v => v with { Node = _cfg.NodeName }).ToList();
         return Results.Json(list, RoyJsonContext.Default.ListFileVersionInfo);
     }
 
@@ -174,6 +177,7 @@ public sealed partial class SyncService
         var q = ctx.Request.Query;
         var path = q["path"].ToString();
         if (!PathGuard.TryNormalize(path, out var rel) || rel != path) return Results.BadRequest();
+        if (FolderScanner.IsExcluded(rel, f.Self)) return Results.NotFound();
         if (!long.TryParse(q["offset"].ToString(), out var offset) || offset < 0) return Results.BadRequest();
         var file = VersionStore.Find(f.Root, rel, q["v"].ToString());
         if (file is null) return Results.NotFound();

@@ -26,7 +26,8 @@ public sealed partial class SyncService
     public List<LocalFileItem> LocalConflicts() =>
         _folders.Values
             .SelectMany(f => f.Index.LiveEntries()
-                .Where(e => e.Path.Contains(ConflictMarker, StringComparison.Ordinal))
+                .Where(e => e.Path.Contains(ConflictMarker, StringComparison.Ordinal) &&
+                            !Roy.Core.Sync.FolderScanner.IsExcluded(e.Path, f.Self))
                 .Select(e => Item(f.Id, e)))
             .OrderByDescending(i => i.Modified)
             .ToList();

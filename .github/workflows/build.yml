@@ -11,7 +11,23 @@ permissions:
   contents: write
 
 jobs:
+  # Проверки в обеих системах: подпись настроек и пути должны работать одинаково на Windows и Linux
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet test tests/Roy.Core.Tests/Roy.Core.Tests.csproj
+
   build:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5

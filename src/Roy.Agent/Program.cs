@@ -144,7 +144,7 @@ app.MapGet("/api/hello", (string? nonce, PeerDirectory d) =>
 
 app.MapGet("/api/sync/{id}/index", (string id, SyncService s) =>
     s.Find(id) is { } f
-        ? Results.Json(f.Index.Snapshot(), RoyJsonContext.Default.FolderIndexData)
+        ? Results.Json(SyncService.SharedIndex(f), RoyJsonContext.Default.FolderIndexData)
         : Results.NotFound());
 
 app.MapGet("/api/sync/{id}/file", (HttpContext ctx, string id, SyncService s) => s.ServeBlockAsync(ctx, id));

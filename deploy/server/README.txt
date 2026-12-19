@@ -1,6 +1,11 @@
 Roy — сервер (Synology / Linux)
 ====================================
 
+САМЫЙ ПРОСТОЙ СПОСОБ — готовый образ (x64 и arm64), архив не нужен:
+  Portainer → Stacks → Add stack → вставить содержимое docker-compose.image.yml
+  (или Container Manager → Проект → создать с этим файлом).
+  Рядом нужна папка config с config.json (как в архиве). Образ: ghcr.io/misha070997/roy:latest
+
 Что в архиве:
   app/                 — готовая программа агента (Linux x64)
   Dockerfile           — лёгкий образ на её основе

@@ -1,0 +1,21 @@
+services:
+  roy:
+    # Готовый образ из GitHub — собирать ничего не нужно
+    image: ghcr.io/misha070997/roy:latest
+    container_name: roy
+    restart: unless-stopped
+    # host — чтобы видеть локальную сеть (поиск узлов) и Tailscale-адрес сервера
+    network_mode: host
+    # Владелец общей папки на Synology (Панель управления → Пользователь; uid/gid видно через `id имя` по SSH).
+    # Файлы создаются от его имени.
+    user: "1026:100"
+    environment:
+      - TZ=Europe/Moscow
+    volumes:
+      # Конфиг и логи — рядом с этим файлом
+      - ./config:/config
+      # ПАПКА СИНХРОНИЗАЦИИ — любая папка на сервере, не обязательно внутри папки контейнера.
+      # Слева путь на сервере, справа — как её видит агент (его же пишем в config.json → folders).
+      - /volume1/Sync:/data/Sync
+      # Папка приёма Taildrop (если передача taildrop/mixed). Её же указать в пакете Tailscale на Synology.
+      - /volume1/Taildrop:/data/inbox

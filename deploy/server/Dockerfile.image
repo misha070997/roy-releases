@@ -1,0 +1,9 @@
+# Образ для ghcr.io: собирается в GitHub Actions из готовых бинарников app-amd64 / app-arm64
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-alpine
+ARG TARGETARCH
+WORKDIR /app
+COPY app-${TARGETARCH}/ /app/
+RUN chmod +x /app/Roy.Agent
+ENV ROY_CONFIG=/config/config.json
+EXPOSE 47800
+ENTRYPOINT ["/app/Roy.Agent"]

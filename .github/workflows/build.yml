@@ -32,6 +32,13 @@ jobs:
         shell: pwsh
         run: ./scripts/build-server.ps1 -Arch arm64
 
+      # Для образа Docker (собирается в следующем задании на Linux)
+      - uses: actions/upload-artifact@v5
+        with:
+          name: roy-server
+          path: out/roy-server-*.zip
+          retention-days: 3
+
       # Готовые файлы — в Releases (там нет лимита места, как у артефактов): v<версия>
       - name: Выложить в Releases
         if: github.event_name != 'pull_request'
@@ -43,25 +50,8 @@ jobs:
           $files = @('out/RoySetup.exe', 'out/RoyPortable.zip', 'out/roy-windows.zip') + (Get-ChildItem out/roy-server-*.zip).FullName
           gh release view "v$v" *> $null
           if ($LASTEXITCODE -eq 0) { gh release upload "v$v" @files --clobber }
-          else { gh release create "v$v" @files --title "Roy $v" --notes "Установка: RoySetup.exe. Без установки: RoyPortable.zip — распаковать и запустить app\Roy.exe." --target $env:GITHUB_SHA }
+          else { gh release create "v$v" @files --title "Roy $v" --notes "Windows: RoySetup.exe (установка) или RoyPortable.zip (без установки). Сервер: образ ghcr.io/misha070997/roy:$v или roy-server-x64/arm64.zip." --target $env:GITHUB_SHA }
           if ($LASTEXITCODE) { throw 'Не удалось выложить в Releases' }
-
-      # Открытый репозиторий только с установщиками: оттуда «Обновить» скачивает без входа.
-      # Нужен секрет RELEASES_TOKEN (fine-grained, Contents: write только на roy-releases).
-      - name: Выложить в roy-releases
-        if: github.event_name != 'pull_request'
-        shell: pwsh
-        env:
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: |
-          $v = (Get-Content out/windows/version.txt).Trim()
-          if (-not $env:RELEASES_TOKEN) { Write-Host 'Нет секрета RELEASES_TOKEN — пропускаю'; exit 0 }
-          $files = @('out/RoySetup.exe', 'out/RoyPortable.zip')
-          gh release view "v$v" -R misha070997/roy-releases *> $null
-          if ($LASTEXITCODE -eq 0) { gh release upload "v$v" @files --clobber -R misha070997/roy-releases }
-          else { gh release create "v$v" @files -R misha070997/roy-releases --title "Roy $v" --notes "Установка: RoySetup.exe. Без установки: RoyPortable.zip." }
-          if ($LASTEXITCODE) { throw 'Не удалось выложить в roy-releases' }
 
       # Артефакты — запасной путь; место под них ограничено, поэтому их ошибка сборку не валит
       - uses: actions/upload-artifact@v5
@@ -70,3 +60,38 @@ jobs:
           name: RoySetup
           path: out/RoySetup.exe
           retention-days: 7
+
+  # Образ сервера ghcr.io/misha070997/roy (x64 и arm64): Synology/Portainer скачивают его сами
+  docker:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: roy-server
+          path: zips
+      - name: Разложить бинарники по архитектурам
+        run: |
+          mkdir -p ctx
+          unzip -q zips/roy-server-x64.zip 'app/*' -d tmp-x64 && mv tmp-x64/app ctx/app-amd64
+          unzip -q zips/roy-server-arm64.zip 'app/*' -d tmp-arm64 && mv tmp-arm64/app ctx/app-arm64
+          cp deploy/server/Dockerfile.image ctx/Dockerfile
+          grep -oP '(?<=<Version>)[^<]+' Directory.Build.props > ver.txt
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Собрать и выложить образ
+        run: |
+          v=$(cat ver.txt)
+          docker buildx build ctx --platform linux/amd64,linux/arm64 --push \
+            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+            -t ghcr.io/misha070997/roy:$v -t ghcr.io/misha070997/roy:latest

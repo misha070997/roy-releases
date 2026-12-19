@@ -16,6 +16,7 @@ using Roy.Core.Sync;
 // отдаёт /api/status и синхронизирует папки с узлами из peers (этап 1).
 
 var configPath = ConfigLoader.ResolveConfigPath(args);
+if (args is ["setup", ..]) return WebAccess.Setup(configPath);
 var config = ConfigLoader.LoadOrCreate(configPath);
 var logDir = ConfigLoader.ResolveLogDirectory(config, configPath);
 var startedAt = DateTimeOffset.Now;
@@ -57,6 +58,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<PeerDirectory>());
 builder.Services.AddSingleton(new ConfigPath(configPath));
 builder.Services.AddSingleton<PairService>();
 builder.Services.AddSingleton<TrayQueue>();
+builder.Services.AddSingleton<WebAccess>();
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SyncService>());
 
@@ -66,21 +68,44 @@ var log = app.Logger;
 // Доступ: статус (/api/status...) с этого же компьютера — свободно (окно в трее).
 // Всё остальное, в том числе файлы, — только с заголовком X-Roy-Key = ключ сети, даже локально.
 var keyBytes = Encoding.UTF8.GetBytes(config.NetworkKey);
+var web = app.Services.GetRequiredService<WebAccess>();
 app.Use(async (ctx, next) =>
 {
     var ip = ctx.Connection.RemoteIpAddress;
     var loopback = ip is not null && IPAddress.IsLoopback(ip);
-    if (loopback && ctx.Request.Path.StartsWithSegments("/api/status"))
+    // С паролем вход нужен и отсюда: прокси на этом же сервере (nginx, Tailscale Funnel) тоже приходит с 127.0.0.1
+    if (loopback && !web.Enabled && ctx.Request.Path.StartsWithSegments("/api/status"))
     {
         await next();
         return;
+    }
+
+    // Окно сервера: вход по паролю, с устройств своей сети (локальная сеть, Tailscale)
+    if (web.Enabled)
+    {
+        if (ctx.Request.Path.Equals("/api/web/login") && HttpMethods.IsPost(ctx.Request.Method))
+        {
+            await web.LoginAsync(ctx);
+            return;
+        }
+        if (ctx.Request.Path.StartsWithSegments("/api/local"))
+        {
+            if (web.Authorized(ctx)) await next();
+            else ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        if (ctx.Request.Path.StartsWithSegments("/api/status") && web.Authorized(ctx))
+        {
+            await next();
+            return;
+        }
     }
 
     // Веб-окно Roy: страница — только с этого компьютера и по адресу 127.0.0.1/localhost
     if (HttpMethods.IsGet(ctx.Request.Method) && LocalUi.IsAsset(ctx.Request.Path.Value ?? "/"))
     {
         var h = ctx.Request.Host.Host;
-        if (loopback && h is "127.0.0.1" or "localhost" && LocalUi.Asset(ctx.Request.Path.Value ?? "/") is { } asset)
+        if ((web.Enabled ? WebAccess.AddressAllowed(ctx) : loopback && h is "127.0.0.1" or "localhost") && LocalUi.Asset(ctx.Request.Path.Value ?? "/") is { } asset)
         {
             ctx.Response.ContentType = asset.Type;
             ctx.Response.Headers.CacheControl = "no-cache";
@@ -162,6 +187,7 @@ app.MapGet("/api/local/config", (NodeConfig c) =>
 {
     var copy = JsonSerializer.Deserialize(JsonSerializer.Serialize(c, RoyJsonContext.Default.NodeConfig), RoyJsonContext.Default.NodeConfig)!;
     copy.NetworkKey = "";
+    copy.WebPasswordHash = "";
     return Results.Json(copy, RoyJsonContext.Default.NodeConfig);
 });
 app.MapGet("/api/local/files/{id}", (string id, string? q, SyncService s) => s.LocalFiles(id, q));
@@ -212,6 +238,7 @@ app.MapPost("/api/local/pair/join", async (string code, PairService p, Cancellat
     Results.Json(await p.JoinAsync(code, ct), RoyJsonContext.Default.PairResult));
 
 LocalUi.Map(app);
+WebAccess.Map(app);
 
 app.Services.GetRequiredService<UpdateService>().Cleanup();
 
@@ -222,6 +249,7 @@ app.Lifetime.ApplicationStarted.Register(() =>
     log.LogInformation("Roy запущен: узел {Node}, роль {Role}, порт {Port}, передача {Transport}, учётки {Accounts}",
         config.NodeName, config.NodeRole, config.Port, config.TransportMode, config.AccountMode);
     log.LogInformation("Конфиг: {Path}", configPath);
+    if (web.Enabled) log.LogInformation("Веб-окно: http://<IP этого сервера>:{Port} (вход по паролю, только из локальной сети и Tailscale)", config.Port);
     foreach (var f in config.Folders)
     {
         var p = ConfigLoader.ExpandPath(f.Path);

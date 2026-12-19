@@ -5,6 +5,8 @@
 const CONSENT_VERSION = '1';
 let tab = location.hash.slice(1) || 'sync';
 let status = null, cfg = null, dirty = false;
+// Окно сервера (Linux, Synology): значка в трее нет, вход по паролю, папки выбираются внутри srv.root
+let srv = { server: false, login: false, root: '' };
 
 // ---------- помощники ----------
 function h(tag, props, ...kids) {
@@ -28,6 +30,7 @@ const size = b => b < 1024 ? b + ' Б' : b < 1048576 ? (b / 1024).toFixed(1) + '
 
 async function api(path, opt = {}) {
   const r = await fetch(path, { ...opt, headers: { 'X-Roy-Local': '1', ...(opt.headers || {}) } });
+  if (r.status === 401) { showLogin(); throw new Error('нужно войти'); }
   if (!r.ok) {
     let msg = r.status + ' ' + r.statusText;
     try { const j = await r.json(); msg = j.detail || j.title || msg; } catch { }
@@ -56,6 +59,31 @@ function toast(text, ms = 4500) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.hidden = true, ms);
 }
 
+// ---------- вход (только окно сервера) ----------
+let loginShown = false;
+function showLogin() {
+  if (loginShown) return;
+  loginShown = true;
+  const user = h('input', { type: 'text', name: 'username', autocomplete: 'username', autocapitalize: 'none' });
+  const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password' });
+  const err = h('div', { class: 'note', role: 'alert', style: 'color:var(--err)' });
+  const go = h('button', { class: 'btn gold', type: 'submit' }, 'Войти');
+  const form = h('form', { class: 'dialog', onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; err.textContent = '';
+    try {
+      const r = await fetch('/api/web/login', { method: 'POST', headers: { 'X-Roy-Local': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user: user.value, password: pass.value }) });
+      const j = r.ok ? await r.json() : { ok: false, message: 'Вход доступен только из локальной сети и Tailscale.' };
+      if (j.ok) { location.reload(); return; }
+      err.textContent = j.message; pass.value = ''; pass.focus();
+    } catch { err.textContent = 'Нет связи с сервером.'; }
+    go.disabled = false;
+  } }, h('h3', {}, 'Вход в Roy'), h('label', { class: 'f' }, 'Логин', user), h('label', { class: 'f' }, 'Пароль', pass), err, h('div', { class: 'btns' }, go),
+    location.protocol === 'http:' ? note('Открывайте по адресу Tailscale: там соединение зашифровано. В чужой сети по обычному IP пароль могут перехватить.') : null);
+  document.body.append(h('div', { class: 'modal login' }, form));
+  user.focus();
+}
+
 // Окно поверх страницы. buttons: [{text, cls, value}] → Promise<value>
 function dialog(title, body, buttons = [{ text: 'OK', cls: 'gold', value: true }]) {
   return new Promise(res => {
@@ -75,7 +103,7 @@ async function refresh() {
   try {
     status = await api('/api/status');
     if (!dirty) { cfg = await api('/api/local/config'); }
-  } catch (e) { status = null; }
+  } catch (e) { if (loginShown) return; status = null; }
   renderShell();
   await render();
 }
@@ -86,11 +114,13 @@ function renderShell() {
   const ban = $('banner'); ban.replaceChildren();
   if (!status) return;
   foot.append(h('b', {}, status.nodeName), h('br'), `v${status.version} · ${status.nodeRole === 'archive' ? 'архив' : 'рабочий'}`);
+  if (srv.login) foot.append(h('div', { class: 'btns' }, btn('Выйти', async () => { await post('/api/local/logout').catch(() => { }); location.reload(); }, 'small')));
   const ts = status.tailscale;
   if (!ts.installed)
     ban.append(h('div', { class: 'banner' }, h('div', { class: 'grow' }, h('b', {}, 'Tailscale не установлен'),
       note('Частная сеть между вашими устройствами через интернет. Без неё синхронизация идёт только по локальной сети.')),
-      btn('Установить', () => trayTask('open-url', 'https://tailscale.com/download/windows', 30).catch(e => toast(e.message)))));
+      srv.server ? h('a', { class: 'btn', href: 'https://tailscale.com/download', target: '_blank', rel: 'noopener' }, 'Как установить')
+        : btn('Установить', () => trayTask('open-url', 'https://tailscale.com/download/windows', 30).catch(e => toast(e.message)))));
   else if (!ts.running)
     ban.append(h('div', { class: 'banner' }, h('div', { class: 'grow' }, h('b', {}, 'Tailscale не подключён'), note('Откройте Tailscale и войдите в аккаунт.'))));
 }
@@ -100,7 +130,7 @@ async function render() {
   const holder = h('div');
   if (!status) {
     holder.append(h('h1', {}, 'Нет связи со службой Roy'), card(note('Служба Roy на этом компьютере не отвечает. Подождите несколько секунд — после сохранения настроек она перезапускается.'),
-      h('div', { class: 'btns' }, btn('Обновить', refresh, 'gold'), btn('Обслуживание и диагностика', () => trayTask('tools', '', 30).catch(e => toast(e.message))))));
+      h('div', { class: 'btns' }, btn('Обновить', refresh, 'gold'), srv.server ? null : btn('Обслуживание и диагностика', () => trayTask('tools', '', 30).catch(e => toast(e.message))))));
     page.replaceChildren(holder); return;
   }
   try {
@@ -166,13 +196,43 @@ async function renderSync(el) {
         h('div', { class: 'sub' }, `${f.files} файлов · ${f.path}` + (f.lastScan ? ` · проверена ${time(f.lastScan)}` : '')),
         f.warning ? h('div', { class: 'sub', style: 'color:var(--err)' }, f.warning) : null,
         f.busy?.length ? h('div', { class: 'progress' }, h('div')) : null),
-      badge, btn('Открыть', () => trayTask('open-path', f.path, 30).catch(e => toast(e.message)), 'small')));
+      badge, srv.server ? null : btn('Открыть', () => trayTask('open-path', f.path, 30).catch(e => toast(e.message)), 'small')));
   }
   el.append(list);
 }
 
 // ---------- Папки ----------
+// Папки сервера: видно только то, что подключено к контейнеру (srv.root)
+async function pickServerFolder() {
+  let cur = null;
+  const list = h('div', { class: 'dirs' });
+  const where = h('div', { class: 'note', style: 'word-break:break-all' });
+  const open = async path => {
+    try { cur = await api('/api/local/dirs' + (path ? '?path=' + encodeURIComponent(path) : '')); }
+    catch (e) { toast('Не удалось открыть папку: ' + e.message); return; }
+    where.textContent = cur.path;
+    list.replaceChildren(
+      ...(cur.parent ? [h('button', { class: 'dir', onclick: () => open(cur.parent) }, '↑ Назад')] : []),
+      ...cur.dirs.map(d => h('button', { class: 'dir', onclick: () => open(cur.path + '/' + d) }, '▣ ' + d)));
+    if (!cur.dirs.length) list.append(note('Вложенных папок нет.'));
+  };
+  await open('');
+  if (!cur) return null;
+  const name = h('input', { type: 'text', placeholder: 'имя новой папки' });
+  const create = async () => {
+    if (!name.value.trim()) return;
+    try {
+      const r = await post(`/api/local/dirs?parent=${encodeURIComponent(cur.path)}&name=${encodeURIComponent(name.value.trim())}`);
+      if (!r.ok) { toast(r.message); return; }
+      name.value = ''; await open(r.message);
+    } catch (e) { toast(e.message); }
+  };
+  return dialog('Папка на сервере', [where, list, h('div', { class: 'inline' }, name, btn('Создать', create))],
+    [{ text: 'Выбрать эту папку', cls: 'gold', value: () => cur.path }, { text: 'Отмена', value: null }]);
+}
+
 async function pickFolder() {
+  if (srv.server) return pickServerFolder();
   try { return await trayTask('pick-folder', '', 900) || null; }
   catch (e) { await message('Выбор папки', e.message); return null; }
 }
@@ -189,7 +249,8 @@ async function addFirstFolder() {
 async function renderFolders(el) {
   const [sync, offered] = await Promise.all([api('/api/status/sync'), api('/api/local/offered')]);
   el.append(h('h1', {}, 'Папки'),
-    note('Список папок и исключения общие для всех устройств. Путь на каждом устройстве свой; можно с переменными: %USERPROFILE%\\Documents, %DESKTOP%, %ONEDRIVE%.'));
+    note('Список папок и исключения общие для всех устройств. Путь на каждом устройстве свой' + (srv.server ? `; на сервере — внутри ${srv.root}.`
+      : '; можно с переменными: %USERPROFILE%\\Documents, %DESKTOP%, %ONEDRIVE%.')));
 
   for (const o of offered) {
     el.append(h('div', { class: 'card glow' }, h('b', {}, `Папка «${o.id}» добавлена на другом устройстве`),
@@ -240,7 +301,7 @@ async function renderDevices(el) {
   const peers = await api('/api/status/peers');
   el.append(h('h1', {}, 'Устройства'));
   const list = card(h('div', { class: 'row' }, h('span', { class: 'dot ok' }), h('div', { class: 'grow' },
-    h('div', { class: 'title' }, status.nodeName + ' (этот компьютер)'), h('div', { class: 'sub' }, 'на связи · v' + status.version))));
+    h('div', { class: 'title' }, status.nodeName + (srv.server ? ' (этот сервер)' : ' (этот компьютер)')), h('div', { class: 'sub' }, 'на связи · v' + status.version))));
   peers.sort((a, b) => (b.online - a.online) || a.node.localeCompare(b.node));
   for (const p of peers) {
     let d;
@@ -249,7 +310,7 @@ async function renderDevices(el) {
     else d = (p.via ? `напрямую (${p.via})` : 'напрямую') + (p.latencyMs != null ? ` · ${p.latencyMs} мс` : '');
     if (p.version) d += ` · v${p.version}`;
     const acts = [];
-    if (p.online && p.sshUser) {
+    if (p.online && p.sshUser && !srv.server) {
       acts.push(btn('SSH', () => trayTask('ssh-connect', `${p.sshUser}@${sshHost(p)}`, 120).catch(e => message('SSH', e.message)), 'small'));
       acts.push(btn('TailRemote', async () => {
         if (!await confirmBox('Установить TailRemote?', `По SSH скачать TailRemote на ${p.node} и открыть его установщик на экране того ПК.`, 'Установить')) return;
@@ -303,7 +364,7 @@ async function renderHistory(el) {
     for (const x of conflicts) {
       const root = status.folders.find(f => f.id === x.folder)?.resolvedPath || '';
       c.append(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, x.path), h('div', { class: 'sub' }, `${x.folder} · ${size(x.size)} · ${time(x.modified)}`)),
-        btn('Показать', () => trayTask('open-path', root + '\\' + x.path.replaceAll('/', '\\'), 30).catch(e => toast(e.message)), 'small')));
+        srv.server ? null : btn('Показать', () => trayTask('open-path', root + '\\' + x.path.replaceAll('/', '\\'), 30).catch(e => toast(e.message)), 'small')));
     }
     el.append(c);
   }
@@ -369,7 +430,7 @@ async function renderSettings(el) {
 
   // SSH и TailRemote — сразу, без «Сохранить»: включение требует прав администратора
   const sshOn = !!c.sshUser;
-  el.append(h('h2', {}, 'Удалённое управление'), card(
+  if (!srv.server) el.append(h('h2', {}, 'Удалённое управление'), card(
     h('div', { class: 'inline' }, h('div', { style: 'flex:1' }, h('b', {}, 'SSH: ' + (sshOn ? `включён, вход под «${c.sshUser}»` : 'выключен')),
       note('Включает OpenSSH Server Windows и пускает только из сети Tailscale и только с ключом вашей сети Roy (пароль не нужен). Первое включение ставит компонент Windows — может занять несколько минут.')),
       btn(sshOn ? 'Выключить' : 'Включить', async e => {
@@ -396,10 +457,18 @@ async function renderSettings(el) {
   el.append(h('h2', {}, 'Ключ сети'), card(
     note('Проще подключать устройства кодом («Устройства» → «Пригласить устройство»). Ключ — запасной способ.'),
     h('div', { class: 'btns' }, btn('Скопировать ключ сети', async () => {
-      try { await navigator.clipboard.writeText(await api('/api/local/key')); toast('Ключ скопирован. Не пересылайте его в открытых чатах.'); }
-      catch (e) { message('Ключ сети', e.message); }
+      let key;
+      try { key = await api('/api/local/key'); } catch (e) { message('Ключ сети', e.message); return; }
+      // По http:// с другого устройства браузер не даёт доступ к буферу — показываем ключ
+      try { await navigator.clipboard.writeText(key); toast('Ключ скопирован. Не пересылайте его в открытых чатах.'); }
+      catch { message('Ключ сети', [h('div', { class: 'note', style: 'word-break:break-all;user-select:all' }, key), 'Скопируйте ключ вручную. Не пересылайте его в открытых чатах.']); }
     })),
     h('label', { class: 'f' }, 'Присоединиться к другой сети: вставьте её ключ'), keyBox));
+
+  if (srv.server) {
+    el.append(h('h2', {}, 'Обслуживание'), card(note('Обновить Roy или сменить пароль: запустите на сервере ту же команду установки ещё раз. Настройки и файлы сохранятся.')), saveBar());
+    return;
+  }
 
   el.append(h('h2', {}, 'Обновления устройств'), card(
     note('Обновления подписывает один управляющий ПК своим ключом. Остальные устройства ставят только то, что подписано этим ключом.'),
@@ -445,6 +514,7 @@ $('nav').addEventListener('click', e => {
 window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t && t !== tab) { tab = t; renderShell(); render(); } });
 
 async function start() {
+  try { srv = await api('/api/local/web'); } catch { if (loginShown) return; }
   if (localStorage.getItem('roy-consent') !== CONSENT_VERSION) {
     const yes = await dialog('Добро пожаловать в Roy', [
       'Roy синхронизирует файлы между вашими устройствами.',

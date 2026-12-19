@@ -68,6 +68,10 @@ public sealed class NodeConfig
     /// <summary>Учётка Windows, под которой можно войти на этот ПК по SSH с других устройств Roy. Пусто — SSH выключен.</summary>
     public string SshUser { get; set; } = "";
 
+    /// <summary>Веб-окно на сервере: логин и PBKDF2-хеш пароля (команда Roy.Agent setup). Пусто — окно только с этого компьютера.</summary>
+    public string WebUser { get; set; } = "";
+    public string WebPasswordHash { get; set; } = "";
+
     /// <summary>Маски исключений. По умолчанию пусто.</summary>
     public List<string> Exclude { get; set; } = new();
 }

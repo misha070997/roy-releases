@@ -25,6 +25,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - run: dotnet test tests/Roy.Core.Tests/Roy.Core.Tests.csproj
+      - run: node --check src/Roy.Agent/ui/app.js
 
   build:
     needs: test
@@ -77,9 +78,37 @@ jobs:
           path: out/RoySetup.exe
           retention-days: 7
 
+  # Команда быстрого запуска (install.sh) на чистых системах — до публикации образа
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12', 'debian:13']
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: roy-server
+          path: zips
+      - name: Образ для проверки
+        run: |
+          mkdir -p ctx
+          unzip -q zips/roy-server-x64.zip 'app/*' -d tmp-x64 && mv tmp-x64/app ctx/app-amd64
+          docker run -d --name registry -p 5000:5000 registry:2
+          docker build --build-arg TARGETARCH=amd64 -f deploy/server/Dockerfile.image -t localhost:5000/roy:test ctx
+          for i in $(seq 20); do docker push localhost:5000/roy:test && break; sleep 1; done
+      - name: Установка на ${{ matrix.os }}
+        run: |
+          docker run --rm --privileged --network container:registry -v /var/lib/docker -v "$PWD:/src:ro" \
+            -e ROY_IMAGE=localhost:5000/roy:test ${{ matrix.os }} bash /src/tests/install/run.sh
+
   # Образ сервера ghcr.io/misha070997/roy (x64 и arm64): Synology/Portainer скачивают его сами
   docker:
-    needs: build
+    needs: [build, install]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

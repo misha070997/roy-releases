@@ -27,7 +27,8 @@ public static class TailscaleProbe
     public static async Task<TailscaleInfo> ProbeAsync(CancellationToken ct = default)
     {
         var exe = FindExe();
-        if (exe is null) return new TailscaleInfo(false, false, null, null);
+        if (exe is null)
+            return OperatingSystem.IsWindows() ? new TailscaleInfo(false, false, null, null) : await ProbeSocketAsync(ct);
 
         var (code, output) = await RunAsync(exe, "version", ct);
         var version = code == 0 ? output.Split('\n').FirstOrDefault()?.Trim() : null;
@@ -36,6 +37,41 @@ public static class TailscaleProbe
         // Служба работает под своей учёткой, а Tailscale на Windows отвечает только пользователю,
         // который в нём вошёл (и администраторам). Поэтому «подключён» проверяем ещё и по адаптеру.
         return new TailscaleInfo(true, statusCode == 0 || HasTailscaleAddress(), version, exe);
+    }
+
+    /// <summary>Сокет службы Tailscale. В контейнере команды tailscale нет, но папку с сокетом можно подключить с сервера.</summary>
+    public const string SocketPath = "/var/run/tailscale/tailscaled.sock";
+
+    private static readonly HttpClient Local = new(new SocketsHttpHandler
+    {
+        ConnectCallback = async (_, ct) =>
+        {
+            var s = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
+            try { await s.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(SocketPath), ct); }
+            catch { s.Dispose(); throw; }
+            return new System.Net.Sockets.NetworkStream(s, ownsSocket: true);
+        },
+    }) { Timeout = TimeSpan.FromSeconds(5) };
+
+    private static async Task<string?> LocalStatusAsync(CancellationToken ct)
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists(SocketPath)) return null;
+        try { return await Local.GetStringAsync("http://local-tailscaled.sock/localapi/v0/status", ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or IOException) { return null; }
+    }
+
+    private static async Task<TailscaleInfo> ProbeSocketAsync(CancellationToken ct)
+    {
+        var address = HasTailscaleAddress();
+        if (await LocalStatusAsync(ct) is not { } json) return new TailscaleInfo(address, address, null, null);
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var version = doc.RootElement.TryGetProperty("Version", out var v) ? v.GetString() : null;
+            var running = doc.RootElement.TryGetProperty("BackendState", out var s) && s.GetString() == "Running";
+            return new TailscaleInfo(true, running, version, SocketPath);
+        }
+        catch (System.Text.Json.JsonException) { return new TailscaleInfo(address, address, null, null); }
     }
 
     /// <summary>Есть ли работающий адаптер Tailscale с адресом 100.64.0.0/10.</summary>
@@ -61,6 +97,7 @@ public static class TailscaleProbe
     public static async Task<List<TailscalePeer>> ListPeersAsync(string exe, CancellationToken ct = default)
     {
         var result = new List<TailscalePeer>();
+        if (exe == SocketPath) return await LocalStatusAsync(ct) is { } json ? ParsePeers(json) : result;
         var (code, output) = await RunAsync(exe, "status --json", ct);
         return code == 0 ? ParsePeers(output) : result;
     }

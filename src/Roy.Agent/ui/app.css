@@ -97,3 +97,11 @@ textarea { min-height: 80px; resize: vertical; }
 .progress div { height: 100%; width: 40%; background: linear-gradient(90deg, var(--gold), var(--gold2)); animation: slide 1.2s infinite ease-in-out; }
 @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
 @media (max-width: 640px) { .app { grid-template-columns: 64px 1fr; } .brand span, nav button { font-size: 0; } nav button i { font-size: 16px; } .side-foot { display: none; } }
+
+/* ---------- окно сервера: вход и выбор папки ---------- */
+.modal.login { background: var(--bg); z-index: 30; }
+.login label input { margin-top: 4px; color: var(--text); }
+a.btn { color: inherit; text-decoration: none; }
+.dirs { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow-y: auto; margin: 10px 0; }
+.dir { text-align: left; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); cursor: pointer; }
+.dir:hover, .dir:focus-visible { border-color: var(--gold); }

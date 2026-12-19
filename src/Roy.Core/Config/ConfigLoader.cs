@@ -96,6 +96,13 @@ public static class ConfigLoader
     public static void Save(string path, NodeConfig config)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        // В файле ключ сети: на Linux новый файл читает только владелец (права существующего не трогаем)
+        if (!OperatingSystem.IsWindows() && !File.Exists(path))
+            using (new FileStream(path, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            })) { }
         File.WriteAllText(path, JsonSerializer.Serialize(config, RoyJsonContext.Default.NodeConfig));
     }
 

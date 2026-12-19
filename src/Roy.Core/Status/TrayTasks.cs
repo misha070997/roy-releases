@@ -10,6 +10,12 @@ public sealed record TrayTaskState(bool Done, bool Ok, string Result);
 
 public sealed record SaveResult(bool Ok, string Message);
 
+/// <summary>Вход в веб-окно сервера.</summary>
+public sealed record LoginRequest(string User, string Password);
+
+/// <summary>Server — окно сервера (без значка в трее), Login — вход по паролю, Root — папка, внутри которой выбирают папки.</summary>
+public sealed record WebInfo(bool Server, bool Login, string Root);
+
 public static class TrayTaskKinds
 {
     public const string PickFolder = "pick-folder";      // → путь (и права служебной учётке на папку)

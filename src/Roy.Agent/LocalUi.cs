@@ -6,6 +6,7 @@ using Roy.Core;
 using Roy.Core.Config;
 using Roy.Core.Fleet;
 using Roy.Core.Status;
+using Roy.Core.Web;
 
 namespace Roy.Agent;
 
@@ -144,6 +145,10 @@ public static class LocalUi
 
             var errors = ConfigLoader.Validate(cur);
             if (cur.NodeName.Length == 0) errors.Add("Имя устройства не может быть пустым.");
+            // Контейнер: папка вне подключённой пропала бы вместе с контейнером
+            if (Environment.GetEnvironmentVariable("ROY_DATA") is { Length: > 0 } root && WebAccess.DataRoot is not null)
+                foreach (var f in cur.Folders.Where(f => ServerFolders.Resolve(root, f.Path) is null))
+                    errors.Add($"Папка «{f.Id}»: путь должен быть внутри {root}.");
             if (errors.Count > 0) return new SaveResult(false, string.Join("\n", errors));
 
             if (keyChanged)

@@ -36,7 +36,7 @@ public sealed partial class SyncService : BackgroundService
             var self = SelfPaths.Masks(root, configPath.Value, paths.StateDir, logDir, ConfigLoader.PortableRoot());
             if (self.Count > 0)
                 log.LogInformation("Папка {Id}: собственные файлы Roy не синхронизирую: {Masks}", f.Id, string.Join(", ", self));
-            _folders[f.Id] = new FolderRuntime(f.Id, root, FolderIndex.Load(f.Id, paths.StateDir), self, [.. cfg.Exclude, .. self]);
+            _folders[f.Id] = new FolderRuntime(f.Id, root, FolderIndex.Load(f.Id, paths.StateDir), self, [.. cfg.Exclude, .. self], (long)f.HistoryLimitGb << 30);
         }
     }
 
@@ -349,6 +349,7 @@ public sealed partial class SyncService : BackgroundService
                 hash = known.Hash;
         }
         await VersionStore.SaveAsync(f.Root, full, rel, hash, ct);
+        f.HistoryDirty = true;
     }
 
     // ---------- отдача файлов другим узлам ----------
@@ -400,7 +401,7 @@ public sealed partial class SyncService : BackgroundService
             f.Id, f.Root, Directory.Exists(f.Root), f.Index.LiveCount, f.LastScan, f.Conflicts, f.HistoryRole,
             f.PeerStates().Select(p =>
                 new PeerSyncStatus(p.Peer, p.State.Ok, p.State.LastSuccess, p.State.LastApplied, p.State.Error)).ToList(),
-            f.Busy, f.Warning))
+            f.Busy, f.Warning, f.HistoryBytes))
         .ToList();
 
     // ---------- служебное ----------
@@ -505,7 +506,7 @@ public sealed partial class SyncService : BackgroundService
 public sealed record StatePaths(string StateDir);
 
 public sealed class FolderRuntime(string id, string root, FolderIndex index,
-    IReadOnlyList<string> self, IReadOnlyList<string> exclude)
+    IReadOnlyList<string> self, IReadOnlyList<string> exclude, long historyLimit)
 {
     /// <summary>Маски собственных файлов Roy внутри папки (SelfPaths).</summary>
     public IReadOnlyList<string> Self { get; } = self;
@@ -523,6 +524,11 @@ public sealed class FolderRuntime(string id, string root, FolderIndex index,
     public string HistoryRole { get; set; } = "";
     public DateTimeOffset LastCleanup { get; set; }
     public DateTimeOffset LastCollect { get; set; }
+    /// <summary>Лимит истории в байтах, 0 — без лимита.</summary>
+    public long HistoryLimit { get; } = historyLimit;
+    public long HistoryBytes { get; set; }
+    public bool HistoryDirty { get; set; } = true;
+    public DateTimeOffset LastTrim { get; set; }
     public List<string> Busy { get; set; } = [];
     public string? Warning { get; set; }
     public DateTimeOffset LastPartsCleanup { get; set; }

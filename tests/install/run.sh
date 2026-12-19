@@ -10,6 +10,9 @@ ready() { for _ in $(seq 40); do [ "$(code $B/)" = 200 ] && return; sleep 1; don
 
 apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq expect >/dev/null
 export LANG=C.UTF-8
+# В контейнере нет systemd. У Debian есть и сценарий init.d, а в Ubuntu его нет — там службу Docker запускаем сами
+(until [ -x /usr/bin/dockerd ] && command -v docker >/dev/null; do sleep 1; done; sleep 12
+ [ -e /etc/init.d/docker ] || dockerd >/tmp/dockerd.log 2>&1) &
 # Как у пользователя: скрипт приходит по каналу, ответы вводятся с терминала
 cat > /tmp/first.exp <<'X'
 set timeout 400
@@ -60,12 +63,16 @@ curl -s -b $J -H "$H" -X POST "$B/api/local/dirs?parent=/data&name=Docs" | jq -e
 [ -d /srv/roy-test/Docs ] || fail "папки нет на диске"
 [ "$(code -b $J -H "$H" "$B/api/local/dirs?path=/config")" = 404 ] || fail "видно папку вне /data"
 [ "$(code -b $J -H "$H" "$B/api/local/dirs?path=/data/../config")" = 404 ] || fail "выход через .."
-save() { curl -s -b $J -H "$H" $B/api/local/config | jq -c --arg p "$1" '.folders=[{id:"docs",path:$p}]' |
+save() { curl -s -b $J -H "$H" $B/api/local/config | jq -c --arg p "$1" '.folders=[{id:"docs",path:$p,historyLimitGb:7}]' |
   curl -s -b $J -H "$H" -H 'Content-Type: application/json' --data-binary @- $B/api/local/config; }
 [ "$(save /etc | jq .ok)" = false ] || fail "принял папку вне /data"
+[ "$(curl -s -b $J -H "$H" $B/api/local/config | jq -c '.folders=[{id:"docs",path:"/data/Docs",historyLimitGb:-1}]' |
+  curl -s -b $J -H "$H" -H 'Content-Type: application/json' --data-binary @- $B/api/local/config | jq .ok)" = false ] || fail "принял неверный лимит"
 save /data/Docs | jq -e '.ok' >/dev/null || fail "не сохранил папку"
 sleep 6; ready
 [ "$(curl -s -b $J -H "$H" $B/api/local/config | jq -r '.folders[0].path')" = /data/Docs ] || fail "папка или вход не пережили перезапуск"
+
+[ "$(curl -s -b $J -H "$H" $B/api/local/config | jq '.folders[0].historyLimitGb')" = 7 ] || fail "лимит истории не сохранился"
 
 echo "== повторный запуск сохраняет настройки"
 before=$(jq -S . /opt/roy/config/config.json)
@@ -82,7 +89,7 @@ ready
 
 echo "== подбор пароля останавливается"
 for _ in 1 2 3 4 5; do login misha bad-password >/dev/null; done
-login misha "$PASS" | grep -q 'Слишком много' || fail "нет паузы после ошибок"
+login misha "$PASS" | jq -r .message | grep -q 'Слишком много' || fail "нет паузы после ошибок"
 
 echo "== смена пароля закрывает старые сессии"
 ROY_USER=misha ROY_PASSWORD=new-password-1 ROY_YES=1 bash /src/install.sh </dev/null || fail "смена пароля"

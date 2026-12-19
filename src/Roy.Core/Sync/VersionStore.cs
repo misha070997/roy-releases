@@ -112,6 +112,35 @@ public static partial class VersionStore
         return removed;
     }
 
+    /// <summary>
+    /// Укладывает историю в limit байт (0 — без лимита): новые версии остаются, самые старые удаляются.
+    /// Версия, которая одна больше остатка, пропускается и не вытесняет остальные.
+    /// </summary>
+    public static (int Removed, long Bytes) Trim(string folderRoot, long limit)
+    {
+        var removed = 0;
+        long total = 0;
+        foreach (var v in List(folderRoot, null).OrderByDescending(v => v.Saved).ThenBy(v => v.Path, StringComparer.Ordinal))
+        {
+            if (limit <= 0 || total + v.Size <= limit) { total += v.Size; continue; }
+            try
+            {
+                File.Delete(System.IO.Path.Combine(Dir(folderRoot, v.Path), v.Id));
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { total += v.Size; }
+        }
+        if (removed > 0) RemoveEmptyDirs(Root(folderRoot));
+        return (removed, total);
+    }
+
+    /// <summary>
+    /// Останется ли версия v после Trim. Иначе её не скачиваем: вытесненную лимитом версию
+    /// архив забирал бы с других узлов снова и снова.
+    /// </summary>
+    public static bool Fits(IEnumerable<FileVersionInfo> mine, FileVersionInfo v, long limit) =>
+        limit <= 0 || mine.Where(m => m.Saved > v.Saved).Sum(m => m.Size) + v.Size <= limit;
+
     private static void RemoveEmptyDirs(string dir)
     {
         foreach (var sub in Directory.EnumerateDirectories(dir).ToList())

@@ -83,6 +83,13 @@ public sealed class SyncFolder
 
     /// <summary>Путь, можно с переменными: %USERPROFILE%\Documents, %DESKTOP%.</summary>
     public string Path { get; set; } = "";
+
+    /// <summary>
+    /// Сколько ГБ на этом устройстве могут занимать старые версии (.roy/history). 0 — без лимита.
+    /// Ноль не пишется в JSON: папки входят в подписанные общие настройки, и лишнее поле сломало бы подпись у прежних версий.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int HistoryLimitGb { get; set; }
 }
 
 public static class NodeRoles

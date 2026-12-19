@@ -10,7 +10,8 @@ public sealed record FolderSyncStatus(
     string History,
     List<PeerSyncStatus> Peers,
     List<string>? Busy = null,
-    string? Warning = null);
+    string? Warning = null,
+    long HistoryBytes = 0);
 
 public sealed record PeerSyncStatus(
     string Peer,

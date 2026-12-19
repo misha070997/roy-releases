@@ -78,6 +78,8 @@ public static class ConfigLoader
                 errors.Add($"folders: id «{f.Id}» — только латиница, цифры, '-' и '_', до 64 символов.");
             if (string.IsNullOrWhiteSpace(f.Path))
                 errors.Add($"folders: у папки «{f.Id}» не указан path.");
+            if (f.HistoryLimitGb is < 0 or > 100_000)
+                errors.Add($"Папка «{f.Id}»: лимит истории — от 0 до 100000 ГБ.");
         }
         if (c.Folders.Select(f => f.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != c.Folders.Count)
             errors.Add("folders: id папок повторяются.");

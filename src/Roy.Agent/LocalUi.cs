@@ -130,7 +130,7 @@ public static class LocalUi
             cur.NodeName = e.NodeName.Trim();
             cur.NodeRole = e.NodeRole;
             cur.Priority = e.Priority;
-            cur.Folders = e.Folders.Select(f => new SyncFolder { Id = f.Id.Trim(), Path = f.Path.Trim() }).ToList();
+            cur.Folders = e.Folders.Select(f => new SyncFolder { Id = f.Id.Trim(), Path = f.Path.Trim(), HistoryLimitGb = f.HistoryLimitGb }).ToList();
             cur.Exclude = e.Exclude.Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
             cur.Peers = e.Peers.Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
             cur.Relay = e.Relay;

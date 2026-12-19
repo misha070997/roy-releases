@@ -246,6 +246,29 @@ async function addFirstFolder() {
   await message('Готово', `Папка ${picked} синхронизируется. Чтобы добавить другой компьютер, поставьте на него Roy и нажмите «Пригласить устройство» во вкладке «Устройства».`);
 }
 
+// Лимит старых версий: ползунок по готовым значениям и поле для точного числа
+const LIMITS = [1, 2, 5, 10, 20, 30, 50, 100, 200, 500, 1000, 0];
+function historyLimit(f, st) {
+  const nearest = gb => !gb ? LIMITS.length - 1 : LIMITS.reduce((b, v, i) => v && Math.abs(v - gb) < Math.abs(LIMITS[b] - gb) ? i : b, 0);
+  const text = gb => gb ? `${gb} ГБ` : 'без лимита';
+  const now = f.historyLimitGb || 0;
+  const label = h('b', {}, text(now));
+  const num = h('input', { type: 'number', min: 0, max: 100000, step: 1, value: now || '', placeholder: 'без лимита', 'aria-label': 'Лимит истории, ГБ', style: 'width:130px' });
+  const range = h('input', { type: 'range', min: 0, max: LIMITS.length - 1, step: 1, 'aria-label': 'Лимит истории', style: 'flex:1;min-width:120px' });
+  range.value = nearest(now);
+  const set = gb => { f.historyLimitGb = gb; label.textContent = text(gb); range.setAttribute('aria-valuetext', text(gb)); markDirty(); };
+  range.addEventListener('input', () => { const gb = LIMITS[range.value]; num.value = gb || ''; set(gb); });
+  num.addEventListener('input', () => {
+    const gb = num.value === '' ? 0 : Number(num.value);
+    if (!Number.isInteger(gb) || gb < 0 || gb > 100000) return;
+    range.value = nearest(gb); set(gb);
+  });
+  // Неверное число не сохраняется — возвращаем последнее верное
+  num.addEventListener('change', () => { num.value = f.historyLimitGb || ''; });
+  return [h('label', { class: 'f' }, 'Лимит истории на этом устройстве: ', label), h('div', { class: 'inline' }, range, num, 'ГБ'),
+    note((st ? `Сейчас старые версии занимают ${size(st.historyBytes || 0)}. ` : '') + 'Сверх лимита удаляются самые старые версии. Сами файлы не затрагиваются.')];
+}
+
 async function renderFolders(el) {
   const [sync, offered] = await Promise.all([api('/api/status/sync'), api('/api/local/offered')]);
   el.append(h('h1', {}, 'Папки'),
@@ -273,6 +296,7 @@ async function renderFolders(el) {
         ` · устройств на связи: ${st.peers.filter(p => p.ok).length} из ${st.peers.length}` + (st.conflicts ? ` · конфликтов: ${st.conflicts}` : '') +
         ' · история: ' + ({ archive: 'хранит все версии (архив)', holder: 'хранит версии за всех', buffer: 'отдаёт версии архиву' }[st.history] || '—'))
         : note('Новая папка — начнёт синхронизироваться после сохранения.'),
+      ...historyLimit(f, st),
       st?.warning ? note('⚠ ' + st.warning) : null,
       h('div', { class: 'btns' }, btn('Убрать из синхронизации', async () => {
         if (!await confirmBox('Убрать папку?', `Папка «${f.id}» перестанет синхронизироваться на всех устройствах. Файлы на диске останутся как есть.`, 'Убрать')) return;

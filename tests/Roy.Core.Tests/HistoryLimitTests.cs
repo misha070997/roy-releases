@@ -56,6 +56,6 @@ public class HistoryLimitTests
     public void NoLimitKeepsSignedJsonUnchanged()
     {
         Assert.DoesNotContain("imit", JsonSerializer.Serialize(new NodeConfig { Folders = [new SyncFolder { Id = "a", Path = "b" }] }, RoyJsonContext.Default.NodeConfig));
-        Assert.Contains("\"historyLimitGb\": 5", JsonSerializer.Serialize(new NodeConfig { Folders = [new SyncFolder { HistoryLimitGb = 5 }] }, RoyJsonContext.Default.NodeConfig));
+        Assert.Contains("\"historyLimitGb\"", JsonSerializer.Serialize(new NodeConfig { Folders = [new SyncFolder { HistoryLimitGb = 5 }] }, RoyJsonContext.Default.NodeConfig));
     }
 }

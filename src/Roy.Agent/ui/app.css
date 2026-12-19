@@ -69,6 +69,7 @@ label.f { display: block; margin: 12px 0 4px; color: var(--dim); font-size: 13px
 input[type=text], input[type=number], input[type=password], select, textarea {
   width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0c0e13; outline: none; }
 input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(245, 184, 0, .15); }
+input[type=range] { accent-color: var(--gold); cursor: pointer; }
 textarea { min-height: 80px; resize: vertical; }
 .inline { display: flex; gap: 8px; align-items: center; }
 .switch { display: flex; align-items: center; gap: 12px; margin: 10px 0; cursor: pointer; }

@@ -64,8 +64,30 @@ public sealed partial class SyncService
             f.LastCleanup = DateTimeOffset.Now;
             var keep = role == RoleBuffer ? TimeSpan.FromHours(_cfg.HistoryBufferHours) : TimeSpan.FromDays(_cfg.HistoryDays);
             var removed = VersionStore.Cleanup(f.Root, keep);
+            f.HistoryDirty = true;
             if (removed > 0) _log.LogInformation("Папка {Id}: удалено старых версий {Count} (без обращения дольше {Keep})",
                 f.Id, removed, role == RoleBuffer ? $"{_cfg.HistoryBufferHours} ч." : $"{_cfg.HistoryDays} дн.");
+        }
+        TrimHistory(f);
+    }
+
+    /// <summary>Лимит истории этой папки на этом устройстве. Не чаще раза в минуту и только если история менялась.</summary>
+    private void TrimHistory(FolderRuntime f)
+    {
+        if (!f.HistoryDirty || DateTimeOffset.Now - f.LastTrim < TimeSpan.FromMinutes(1)) return;
+        f.LastTrim = DateTimeOffset.Now;
+        f.HistoryDirty = false;
+        try
+        {
+            var (removed, bytes) = VersionStore.Trim(f.Root, f.HistoryLimit);
+            f.HistoryBytes = bytes;
+            if (removed > 0) _log.LogInformation("Папка {Id}: история больше лимита {Limit} ГБ, удалено самых старых версий: {Count}",
+                f.Id, f.HistoryLimit >> 30, removed);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            f.HistoryDirty = true;
+            _log.LogWarning("Папка {Id}: размер истории не проверен: {Error}", f.Id, ex.Message);
         }
     }
 
@@ -78,19 +100,23 @@ public sealed partial class SyncService
             using var resp = await Http.SendAsync(req, ct);
             resp.EnsureSuccessStatusCode();
             var remote = await resp.Content.ReadFromJsonAsync(RoyJsonContext.Default.ListFileVersionInfo, ct) ?? [];
-            var mine = VersionStore.List(f.Root, null).Select(v => (v.Path, v.Hash)).ToHashSet();
+            var kept = VersionStore.List(f.Root, null);
+            var mine = kept.Select(v => (v.Path, v.Hash)).ToHashSet();
 
             var got = 0;
-            foreach (var v in remote)
+            foreach (var v in remote.OrderByDescending(x => x.Saved))
             {
                 ct.ThrowIfCancellationRequested();
                 if (!PathGuard.TryNormalize(v.Path, out var rel) || rel != v.Path) continue;
                 if (FolderScanner.IsExcluded(rel, f.Self)) continue;
                 if (mine.Contains((rel, v.Hash))) continue;
+                if (!VersionStore.Fits(kept, v, f.HistoryLimit)) continue;
                 try
                 {
                     await DownloadVersionAsync(f, baseUri, rel, v, VersionDest(f, rel, v.Id), ct);
                     mine.Add((rel, v.Hash));
+                    kept.Add(v);
+                    f.HistoryDirty = true;
                     got++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or HttpRequestException)

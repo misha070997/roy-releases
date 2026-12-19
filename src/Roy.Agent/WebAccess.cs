@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Roy.Core;
 using Roy.Core.Config;
+using Roy.Core.Status;
 using Roy.Core.Web;
 
 namespace Roy.Agent;
